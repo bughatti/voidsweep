@@ -38,6 +38,10 @@ local function acquire()
         p.voidKeep = true
         p:SetIgnoreParentAlpha(true)
         p:SetAtlas("WhiteCircle-RaidBlips")   -- colored dot, tinted per category
+        -- a campfire is cut to a circle (the user, 2026-11-26): its own mask, put on only while it shows a fire
+        p.mask = Minimap:CreateMaskTexture()
+        p.mask:SetTexture("Interface\\CharacterFrame\\TempPortraitAlphaMask", "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+        p.mask:SetAllPoints(p)
         pool[nActive] = p
     end
     p:Show()
@@ -95,6 +99,7 @@ function MM:Update()
                     if not p.fire then
                         p:SetTexture(VS.CampNet.FIRE_ICON)
                         p:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+                        p:AddMaskTexture(p.mask)
                         p.fire = true
                     end
                     p:SetVertexColor(1, 1, 1)
@@ -104,6 +109,7 @@ function MM:Update()
                 else
                     if p.fire then
                         p:SetAtlas("WhiteCircle-RaidBlips")
+                        p:RemoveMaskTexture(p.mask)
                         p:SetDesaturated(false)
                         p.fire = nil
                     end

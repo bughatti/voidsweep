@@ -13,6 +13,7 @@
 -- truth: wow-addons/_shared/VoidSwarmLink.lua. The addon calls ns.SwarmLink.Start(db) once its
 -- saved data is in (db keeps the salt for the sender hash, so a player counts once across reloads).
 ----------------------------------------------------------------------
+if (select(2, ...) or {}).dungeonOff then return end   -- VoidMap Dungeon/Gate.lua: retail, or the old VoidDungeon addon is still running
 local _, ns = ...
 local L = {}
 ns.SwarmLink = L

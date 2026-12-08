@@ -58,6 +58,10 @@ function VoidSweepPinMixin:OnLoad()
     self:UseFrameLevelType("PIN_FRAME_LEVEL_VIGNETTE")
     self.ring:SetAtlas("WhiteCircle-RaidBlips")   -- white disc behind dot = border
     self.ring:SetVertexColor(1, 1, 1)
+    -- the campfire icon is cut to a circle (the user, 2026-11-26: "can we put them in like a circle instead of a square")
+    self.fireMask = self:CreateMaskTexture()
+    self.fireMask:SetTexture("Interface\\CharacterFrame\\TempPortraitAlphaMask", "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+    self.fireMask:SetAllPoints(self.icon)
 end
 
 function VoidSweepPinMixin:OnAcquired(entry, x, y, isLive)
@@ -68,6 +72,7 @@ function VoidSweepPinMixin:OnAcquired(entry, x, y, isLive)
     -- a campfire other Void players reported (CampNet.lua): a fire icon, faded when it's on another layer
     if entry.campfire then
         self.icon:SetTexture(VS.CampNet.FIRE_ICON)
+        if not self.masked then self.icon:AddMaskTexture(self.fireMask); self.masked = true end
         self.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
         self.icon:SetVertexColor(1, 1, 1)
         self.icon:SetDesaturated(entry.otherLayer and true or false)
@@ -77,6 +82,7 @@ function VoidSweepPinMixin:OnAcquired(entry, x, y, isLive)
         self:Show()
         return
     end
+    if self.masked then self.icon:RemoveMaskTexture(self.fireMask); self.masked = nil end
     -- color = category (set above); alpha/size = state.
     local sight = entry.sight                     -- seen on a nameplate / target lately (Sightings.lua)
     local chest = entry.chestState                -- WoW Forever chests (Chests.lua)
