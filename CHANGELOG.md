@@ -1,5 +1,13 @@
 # VoidSweep Changelog
 
+## 0.2.54 — 2026-12-10
+
+- **WoW Forever: wandering quest NPCs.** Some quest givers walk a long road and are hard to find: Rexxar in Desolace, Morin Cloudstalker, Gann Stonespire, Warcaller Gorlach, Crier Goodman, Nikova Raskol and 17 more. When you or another Void player of your faction sees one (nameplate, target or mouseover), a green pin shows where, with how long ago, for 20 minutes. When nobody has seen it lately, its usual road is drawn as small green dots, but only where Void players have seen it on that road on WoW Forever (2 or more players). Never the other faction's, never one whose quests you've all done. Map menu: Wandering NPCs.
+
+## 0.2.53 — 2026-12-09
+
+- **WoW Forever, fixed: Void addons no longer take your low chat channel numbers.** The Void sharing channels used to be joined before the game's own, so General or Trade had a different number for you than for everyone else (ask a guildie "what number is General?" and yours didn't match). Now the Void channels are moved behind the game's channels and any you joined yourself, keeping their order, so /1, /2 and the rest match everyone else's. It happens by itself a few seconds after you log in, never in combat or in a battleground.
+
 ## 0.2.52 — 2026-12-08
 
 - **WoW Forever, fixed: Void sharing no longer shows "blocked" after a loading screen.** Right after a loading screen (entering a dungeon, a battleground, a /reload) the game can turn you away from the sharing channel for a moment. VoidNet read that as a ban and used up every backup channel in seconds, so sharing stayed "blocked" for up to an hour. Now it tries the same channel again (after 20, 40 and 80 seconds) and only moves on if it keeps being refused; a real ban or a changed password still moves on at once. While it tries again, the Players online box says "rejoining..." instead of "blocked".

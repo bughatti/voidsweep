@@ -213,6 +213,12 @@ function Sync:OnMessage(payload, sender)
         if VS.CampNet then VS.CampNet:OnShared(cf, sender) end
         return
     end
+    -- a WoW Forever wandering quest NPC seen (Wanderers.lua validates it against its road)
+    local wn = payload:match("^WN:1:(.+)$")
+    if wn then
+        if rateOK(sender) and VS.Wanderers then VS.Wanderers:OnShared(wn, sender) end
+        return
+    end
     -- a WoW Forever chest seen or opened (Chests.lua validates it against the listed spots)
     local ch = payload:match("^CH:1:(.+)$")
     if ch then

@@ -21,6 +21,8 @@ local CATS = {
 if VS.Chests then table.insert(CATS, 4, { key = "supply", label = "Supplies" }) end
 -- WoW Forever: campfires Void players reported in the last 10 minutes (CampNet.lua)
 if VS.Chests then CATS[#CATS + 1] = { key = "camp", label = "Campfires", live = true } end
+-- WoW Forever: quest givers who walk a long road (Wanderers.lua): where one was seen, else his road
+if VS.Wanderers then CATS[#CATS + 1] = { key = "wanderer", label = "Wandering NPCs" } end
 
 local function refresh()
     return MenuResponse and MenuResponse.Refresh   -- keep the menu open on toggle

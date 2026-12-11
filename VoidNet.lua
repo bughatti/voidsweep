@@ -1314,3 +1314,69 @@ function Obj:Day()
     end
     return changedNow
 end
+
+----------------------------------------------------------------------
+-- Channel numbers (the user, 2026-12-09: "they overwrite the default channel numbers, i have asked guildies what
+-- chanel is general and they tell em and mines not the same cause our addons tool the lower numbers"). Every Void
+-- channel is a tag + 6 code letters (Net.DailyChannel: Vn VoidNet, Vl VoidLayer, Vg VoidGather, Vb Bounty, Vq
+-- VoidQuest/swarm, Vs VoidSweep; Vdx = VoidDev's test channel). Joined at login before the game's own channels, they
+-- took /1, /2... So: out of combat and outside the chat lock, each Void channel is moved one place down past the next
+-- channel that isn't ours (C_ChatInfo.SwapChatChannelsByChannelIndex, Forever docs 71346, no restriction), one swap
+-- per half second, until every other channel comes first in its own order. General / Trade then get the numbers
+-- everyone else has. Only the first copy loaded runs it (each addon carries this file).
+----------------------------------------------------------------------
+if not rawget(_G, "VoidChannelTidy") then
+    local CODE_SET = "[bcdfghjkmnpqrstvwxz2-9]"
+    local function ours(name)
+        if type(name) ~= "string" or secret(name) then return false end
+        if name:match("^V[nlgbqs]" .. CODE_SET:rep(6) .. "$") then return true end
+        return name:match("^Vdx%w+$") ~= nil
+    end
+    local T = { swaps = 0 }
+    rawset(_G, "VoidChannelTidy", T)
+    local busy
+    -- occupied channel slots in order: { {i, ours}, ... }
+    local function slots()
+        local out = {}
+        for i = 1, 20 do
+            local id, name = GetChannelName(i)
+            if type(id) == "number" and id > 0 and type(name) == "string" then out[#out + 1] = { i = id, ours = ours(name), name = name } end
+        end
+        return out
+    end
+    local function step()
+        busy = nil
+        local swap = C_ChatInfo and C_ChatInfo.SwapChatChannelsByChannelIndex
+        if not swap or InCombatLockdown() or chatLocked() then return end
+        if T.stopped or T.swaps >= 200 then return end   -- a session's cap (20 slots need at most 100: Codex)
+        local s = slots()
+        for k = 1, #s - 1 do
+            if s[k].ours and not s[k + 1].ours then
+                -- the same pair still unswapped = the game didn't take the last swap (refused, maybe with its
+                -- "blocked" warning): stop for this session, never try again and again
+                if T.last == s[k].name .. "\n" .. s[k + 1].name then
+                    T.stopped = true
+                    local core = rawget(_G, "VoidNetCore")
+                    if core and core.Log then core.Log("TIDY", "swap didn't stick, stopped") end
+                    return
+                end
+                T.last = s[k].name .. "\n" .. s[k + 1].name
+                local ok = pcall(swap, s[k].i, s[k + 1].i)
+                T.swaps = T.swaps + 1
+                local core = rawget(_G, "VoidNetCore")
+                if core and core.Log then core.Log("TIDY", s[k + 1].name .. " -> /" .. s[k].i, (not ok) and "failed" or nil) end
+                if ok then busy = true; C_Timer.After(0.5, step) end
+                return
+            end
+        end
+    end
+    local function soon()
+        if busy then return end
+        busy = true
+        C_Timer.After(2, step)
+    end
+    T.Run = soon
+    local f = CreateFrame("Frame")
+    for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "CHANNEL_UI_UPDATE", "PLAYER_REGEN_ENABLED" }) do f:RegisterEvent(e) end
+    f:SetScript("OnEvent", soon)
+end

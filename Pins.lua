@@ -32,6 +32,7 @@ local KIND_LABEL = {
     junk       = "Fun / Junk",
     profession = "Profession",
     camp       = "Campfire",
+    wanderer   = "Wandering NPC",
 }
 
 -- Colored dot per category (WhiteCircle-RaidBlips tinted). One look for every
@@ -93,7 +94,9 @@ function VoidSweepPinMixin:OnAcquired(entry, x, y, isLive)
     -- Only WoW Forever's possible chest / supply spots (off by default) are smaller, so a spot that
     -- might hold one never looks like one that does.
     self:SetAlpha(PIN_ALPHA)
-    if chest == "possible" then
+    if entry.route then
+        self:SetSize(5, 5)   -- a wandering NPC's road (Wanderers.lua): small dots, a line not a cloud
+    elseif chest == "possible" then
         self:SetSize(6, 6)
     else
         self:SetSize(9, 9)
@@ -121,6 +124,11 @@ function VoidSweepPinMixin:OnMouseEnter()
     if e.campfire and VS.CampNet then
         VS.CampNet:TooltipLines(e.campfire, function(...) GameTooltip:AddLine(...) end)
         GameTooltip:AddLine("Click to travel", 0.7, 0.7, 0.7)
+        GameTooltip:Show()
+        return
+    end
+    if e.wanderer and VS.Wanderers then
+        VS.Wanderers:TooltipLines(e, function(...) GameTooltip:AddLine(...) end)
         GameTooltip:Show()
         return
     end
@@ -330,6 +338,12 @@ function VS.Pins:Build(mapID)
     -- WoW Forever campfires Void players reported in the last 10 minutes (CampNet.lua)
     if VS.CampNet then
         for _, c in ipairs(VS.CampNet:Candidates(mapID)) do
+            consider(c.entry, c.x, c.y, false)
+        end
+    end
+    -- WoW Forever wandering quest NPCs: seen lately, else their confirmed road (Wanderers.lua)
+    if VS.Wanderers then
+        for _, c in ipairs(VS.Wanderers:Candidates(mapID)) do
             consider(c.entry, c.x, c.y, false)
         end
     end
