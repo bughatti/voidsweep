@@ -270,7 +270,9 @@ function C:Candidates(mapID)
     local cfg = VS:Config()
     for _, s in ipairs(allSpots(mapID)) do
         local st, rec = state(mapID, s.key)
-        local show = st or s.learned or cfg.chestSpots
+        -- a spot you opened one at before stays saved but shows only when asked for (the user, 2026-12-12, Lockpicking 300:
+        -- every footlocker picked while leveling had left a yellow dot on the map and minimap for good, 70 of them)
+        local show = st or (s.learned and cfg.chestKnown) or cfg.chestSpots
         if show then
             local e = {
                 name = s.name, kind = kindOf(s.name), spawnKey = "fc:" .. s.key, chestSpot = true,
@@ -314,6 +316,14 @@ function C:ToggleSpots()
     cfg.chestSpots = not cfg.chestSpots
     refresh()
     return cfg.chestSpots
+end
+
+-- the spots you opened a chest at before (off by default)
+function C:ToggleKnown()
+    local cfg = VS:Config()
+    cfg.chestKnown = not cfg.chestKnown
+    refresh()
+    return cfg.chestKnown
 end
 
 -- how many seen / opened lately and how many possible spots on a map (the menu and /vsw chests)

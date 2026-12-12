@@ -1,5 +1,8 @@
 # VoidSweep Changelog
 
+## 0.2.56 — 2026-12-12
+- **WoW Forever: chest spots you opened before no longer stay on the map.** Every chest you opened where none was known to spawn was saved as a spot and kept a yellow dot on the map and minimap for good, so a rogue leveling Lockpicking on footlockers ended up with dozens of them. The spots stay saved, but now show only when you turn on **Chests I opened before** in the map menu (off by default). Chests seen in the last 15 minutes and ones opened in the last 30 still show as before.
+
 ## 0.2.55 — 2026-12-12
 - **WoW Forever, fixed: a stray "You aren't in a party." in chat.** When a layer hop didn't go through (you accepted the helper's invite but the group never formed), VoidLayer still tried to leave the group as it moved on, and the game answered "You aren't in a party." at what looked like random moments. Now it only leaves a group you're really in. The fix reaches every Void addon you run.
 - **WoW Forever, fixed: the players box could say "rejoining..." for minutes after you were back in.** When the game turns you away from the Void sharing channel for a moment (it does that after some loading screens), VoidNet tries again and gets back in, but the box only showed your numbers again at its next 5-minute check. Now it reads the channel as soon as you're back in, so the numbers return within seconds.

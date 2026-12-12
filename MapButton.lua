@@ -104,6 +104,9 @@ local function generator(_, root)
         root:CreateCheckbox("Possible spots (where a chest or supply can appear)",
             function() return cfg.chestSpots == true end,
             function() VS.Chests:ToggleSpots(); return refresh() end)
+        root:CreateCheckbox("Chests I opened before (the spots stay saved)",
+            function() return cfg.chestKnown == true end,
+            function() VS.Chests:ToggleKnown(); return refresh() end)
         root:CreateTitle("Bright = seen in the last 15 min (by you or a Void player)")
     else
         root:CreateTitle(sw(VS.SpawnSpotColor) .. "  Light blue = delve treasure seen here once or twice")
