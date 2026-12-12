@@ -1,5 +1,9 @@
 # VoidSweep Changelog
 
+## 0.2.55 — 2026-12-12
+- **WoW Forever, fixed: a stray "You aren't in a party." in chat.** When a layer hop didn't go through (you accepted the helper's invite but the group never formed), VoidLayer still tried to leave the group as it moved on, and the game answered "You aren't in a party." at what looked like random moments. Now it only leaves a group you're really in. The fix reaches every Void addon you run.
+- **WoW Forever, fixed: the players box could say "rejoining..." for minutes after you were back in.** When the game turns you away from the Void sharing channel for a moment (it does that after some loading screens), VoidNet tries again and gets back in, but the box only showed your numbers again at its next 5-minute check. Now it reads the channel as soon as you're back in, so the numbers return within seconds.
+
 ## 0.2.54 — 2026-12-10
 
 - **WoW Forever: wandering quest NPCs.** Some quest givers walk a long road and are hard to find: Rexxar in Desolace, Morin Cloudstalker, Gann Stonespire, Warcaller Gorlach, Crier Goodman, Nikova Raskol and 17 more. When you or another Void player of your faction sees one (nameplate, target or mouseover), a green pin shows where, with how long ago, for 20 minutes. When nobody has seen it lately, its usual road is drawn as small green dots, but only where Void players have seen it on that road on WoW Forever (2 or more players). Never the other faction's, never one whose quests you've all done. Map menu: Wandering NPCs.

@@ -49,7 +49,7 @@ if (select(2, ...) or {}).dungeonOff then return end   -- VoidMap Dungeon/Gate.l
 local _, ns = ...
 local VN = {}
 ns.VoidNet = VN
-local VERSION = 3   -- 3 (2026-12-08): "not allowed" = try the same channel again before moving on
+local VERSION = 4   -- 4 (2026-12-11): a retry that got back in reads the list at once (the box said "rejoining..." for up to 5 min); 3 (2026-12-08): "not allowed" = try the same channel again before moving on
 
 VN.TAG, VN.SALT = "Vn", 52817        -- the one channel (hourly, per faction; salt + slot for the backups)
 VN.PREFIX       = "VOIDNET"          -- the guard's own messages: O ping, o answer, M moved, H hostile seen
@@ -409,14 +409,18 @@ function VN.BuildCore()
         log("RETRY", soft and "not allowed" or "refused right after joining", soft and tostring(n) or nil)
         -- a refused channel can still be listed (disabled) while GetChannelName says 0: leave it either way
         if joinedTo(ch) or Net.Blocked(ch) then LeaveChannelByName(ch) end
+        -- the retry is over: read the list now, so the players box drops "rejoining..." and shows the count again
+        -- (the user, 2026-12-11: "stuck on rejoining" until the 5-minute re-read, though it was back in)
+        local function done()
+            if self.retrying ~= ch then return end
+            self.retrying, self.retrySoft = nil, nil
+            if self.channel == ch and joinedTo(ch) then self.main:RequestRoster(true) end
+        end
         C_Timer.After(soft and VN.SOFT_WAIT[n] or 3, function()
-            if self.channel ~= ch then
-                if self.retrying == ch then self.retrying, self.retrySoft = nil, nil end
-                return
-            end
+            if self.channel ~= ch then return done() end
             self:JoinNow()
             C_Timer.After(5, function()
-                if self.retrying == ch then self.retrying, self.retrySoft = nil, nil end
+                done()
                 if self.channel == ch then self:Guard() end
             end)
         end)
