@@ -1,5 +1,8 @@
 # VoidSweep Changelog
 
+## 0.2.57 — 2026-12-14
+- **WoW Forever, fixed: a "blocked action" error from VoidNet during fights.** When the game turned you away from the Void sharing channel and the retry landed in a fight, the addon tried to leave the channel mid-combat, which the game blocks (BugSack showed `LeaveChannelByName`). It now waits until the fight is over, then rejoins.
+
 ## 0.2.56 — 2026-12-12
 - **WoW Forever: chest spots you opened before no longer stay on the map.** Every chest you opened where none was known to spawn was saved as a spot and kept a yellow dot on the map and minimap for good, so a rogue leveling Lockpicking on footlockers ended up with dozens of them. The spots stay saved, but now show only when you turn on **Chests I opened before** in the map menu (off by default). Chests seen in the last 15 minutes and ones opened in the last 30 still show as before.
 
