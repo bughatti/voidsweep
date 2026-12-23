@@ -34,7 +34,7 @@
 -- One copy runs for every Void addon (a global singleton), so they all use the same names. Nothing
 -- is sent from here. Forever only. Source of truth: wow-addons/_shared/Layer.lua.
 ----------------------------------------------------------------------
-if (select(2, ...) or {}).dungeonOff then return end   -- VoidMap Dungeon/Gate.lua: retail, or the old VoidDungeon addon is still running
+if (select(2, ...) or {}).netOff then return end   -- VoidMap Dungeon/Gate.lua: neither the quest guide nor the WoW Forever dungeon guide runs there
 local _, ns = ...
 local VERSION = 2
 local shared = _G.VoidLayerShared

@@ -20,7 +20,7 @@
 -- at a time. VoidQuest's ForeverShare.lua is the same design written inline and takes
 -- turns through the same global.
 ----------------------------------------------------------------------
-if (select(2, ...) or {}).dungeonOff then return end   -- VoidMap Dungeon/Gate.lua: retail, or the old VoidDungeon addon is still running
+if (select(2, ...) or {}).netOff then return end   -- VoidMap Dungeon/Gate.lua: neither the quest guide nor the WoW Forever dungeon guide runs there
 local _, ns = ...
 local Net = {}
 ns.WhisperNet = Net

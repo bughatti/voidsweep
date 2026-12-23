@@ -62,11 +62,27 @@ local function me(spec)
     local realm = GetRealmName and GetRealmName()
     if issecretvalue and (issecretvalue(name) or issecretvalue(realm)) then return nil end
     if type(name) ~= "string" or name == "" then return nil end
-    if type(realm) == "string" and realm ~= "" then return name .. "-" .. realm:gsub("%s", "") end
+    -- None saved yet (a character new to this addon): name + the realm number from the character's GUID, which never
+    -- changes; the prefix match below finds it next time. Without it such a character never got a copy saved at all
+    -- (12-20, VoidBars' frames on the laptop: chars stayed empty).
+    local function fresh()
+        local g = UnitGUID and UnitGUID("player")
+        local id = type(g) == "string" and not (issecretvalue and issecretvalue(g)) and g:match("^Player%-(%d+)%-")
+        return id and (name .. "-" .. id) or nil
+    end
+    if type(realm) == "string" and realm ~= "" then
+        local key = name .. "-" .. (realm:gsub("%s", ""))
+        -- a copy started under the realm number while the realm name was blank moves to the real key (Codex 12-20)
+        local db, fid = spec and _G[spec.db], fresh()
+        if fid and type(db) == "table" and type(db.chars) == "table" and db.chars[key] == nil and db.chars[fid] ~= nil then
+            db.chars[key], db.chars[fid] = db.chars[fid], nil
+        end
+        return key
+    end
     -- WoW Forever, 2026-11-21: GetRealmName() turned blank on the PC client overnight. The copy saved under
     -- the name the game gave before is still this character's: used when it's the only one by this name.
     local db = spec and _G[spec.db]
-    if type(db) ~= "table" or type(db.chars) ~= "table" then return nil end
+    if type(db) ~= "table" or type(db.chars) ~= "table" then return fresh() end
     local prefix, found = name .. "-", nil
     for k in pairs(db.chars) do
         if type(k) == "string" and #k > #prefix and k:sub(1, #prefix) == prefix then
@@ -74,7 +90,7 @@ local function me(spec)
             found = k
         end
     end
-    return found
+    return found or fresh()
 end
 CS.Me = me
 
@@ -149,8 +165,10 @@ end)
 
 -- keys: top-level keys of the addon's SavedVariables table that are settings.
 -- shared: dotted paths inside them that stay account-wide (positions).
-function CS.Register(addon, dbName, keys, shared)
-    specs[addon] = { db = dbName, keys = keys, shared = shared or {} }
+-- atLogin: load at PLAYER_LOGIN, for a name that is not an addon (no ADDON_LOADED of its own; VoidBars' frames part,
+-- "VoidBarsFrames", 12-20: without it the settings never loaded or saved, Codex)
+function CS.Register(addon, dbName, keys, shared, atLogin)
+    specs[addon] = { db = dbName, keys = keys, shared = shared or {}, late = atLogin and true or nil }
     -- The Void hub's "Copy settings from..." (VoidHubBundle.lua) lists every
     -- addon that signed up here, whichever addon's hub copy is running.
     _G.VoidHubSettings = _G.VoidHubSettings or {}

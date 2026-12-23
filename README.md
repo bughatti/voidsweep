@@ -2,7 +2,7 @@
 
 **Works on:** WoW Midnight · WoW Forever
 
-> **Please update (December 8, 2026):** on WoW Forever, Void sharing could still show "blocked" (the Players online box) for up to an hour after a loading screen, so your addons stopped finding other Void players. This version tries the channel again instead. Update in the CurseForge app.
+> **Please update (December 22, 2026):** on WoW Forever, Void sharing could get stuck on "blocked": the old per-addon channels and refused ones filled every chat channel slot the game allows. Void addons now use one channel only and clean up after themselves. Older versions only reach each other, so update all your Void addons in the CurseForge app.
 
 > **New: VoidNet.** All six Void network addons (VoidLayer, VoidSweep, VoidQuest, VoidGather, VoidBounty, VoidDungeon) now share one channel on WoW Forever, so you reach more players. Versions from before November 10, 2026 can't share at all: please update (the CurseForge app does it for you).
 
@@ -90,7 +90,7 @@ VoidSweep reads the game's own live spawn markers, so its pins show what's actua
 - **VoidNet, one network for the Void addons (WoW Forever):** VoidSweep, VoidLayer, VoidQuest, VoidGather, VoidBounty and VoidDungeon players of your faction meet in **one** hidden channel whose name and password change every hour, with backups. Spots, kill times and respawn times ride it.
 - **Hard to break:** if someone takes the channel over, bans or kicks Void players or changes its password, everyone moves to a backup and that player is ignored for 24 hours. Nothing is shown as a list of names.
 - **Kept on your computer:** the Void players you heard from in the last 2 hours (names and a time, deleted after 2 hours, never shown or shared) and players marked for attacking the channel (24 hours).
-- **Older VoidSweep versions keep working.** Their old channel is kept while players on an older version are on it, and dropped 30 days after the last one. The old spot messages stop by themselves once no older version has been seen for 30 days (they start again if one shows up); `/vsw net` shows when one was last heard.
+- **Older VoidSweep versions only reach each other.** Since December 22, 2026 the old channel is gone: it used up one of the chat channel slots the game allows. The old spot messages stop by themselves once no older version has been seen for 30 days (they start again if one shows up); `/vsw net` shows when one was last heard.
 - With sharing off (`/vsw sync`), VoidSweep sends and takes nothing, and only your own sightings show.
 
 ---

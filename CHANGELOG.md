@@ -1,5 +1,10 @@
 # VoidSweep Changelog
 
+## 0.2.59 — 2026-12-22
+- **WoW Forever, fixed: Void sharing stuck on "blocked".** Each Void addon also kept its own old channel, and channels the game refused stayed in your list, until every chat channel slot the game allows was full and no channel could be joined. Void addons now use one channel only, leave the old ones and clean up after themselves. Versions before this one only reach each other: update all your Void addons.
+- The Void addons panel matches VoidBars 2.0.2 ("Bars & combat" with its parts listed under it).
+- Per-character settings are saved for a character new to the addon too.
+
 ## 0.2.58 — 2026-12-20
 - **WoW Forever, fixed: "You aren't in a party." after a layer hop, from other addons too.** When the hop's helper leaves, the game still counts you as "in a group" of one for a while, and any addon that talks to the party then (DBM does) got that line back in chat. While nobody else is in your group it is now hidden; in a real group it still shows.
 

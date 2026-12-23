@@ -45,19 +45,25 @@
 -- Copied as-is into each addon that carries it (source: wow-addons/_shared/VoidNet.lua). The newest copy
 -- loaded runs the one core (_G.VoidNetCore) for every addon on this PC.
 ----------------------------------------------------------------------
-if (select(2, ...) or {}).dungeonOff then return end   -- VoidMap Dungeon/Gate.lua: retail, or the old VoidDungeon addon is still running
+if (select(2, ...) or {}).netOff then return end   -- VoidMap Dungeon/Gate.lua: neither the quest guide nor the WoW Forever dungeon guide runs there
 local _, ns = ...
 local VN = {}
 ns.VoidNet = VN
-local VERSION = 7   -- 7 (2026-12-16): hide "You aren't in a party." while nobody else is in the group (DBM after a layer hop); 6 (2026-12-14): an owner whose ping bounced (logged off) is no reason to move, whispers of the last 30 s kept over a /reload (their bounce stays hidden); 5 (2026-12-14): no channel leave / join while chat is locked (a fight blocked the retry's leave); 4 (2026-12-11): a retry that got back in reads the list at once (the box said "rejoining..." for up to 5 min); 3 (2026-12-08): "not allowed" = try the same channel again before moving on
+local VERSION = 8   -- 8 (2026-12-22): every old per-addon channel goes now (VN.LEGACY_END); refusals log the channel counts; leave our channels of the last 24 hours, refused (disabled) entries too: they piled up to 17 of 20 slots and every join failed; 7 (2026-12-16): hide "You aren't in a party." while nobody else is in the group (DBM after a layer hop); 6 (2026-12-14): an owner whose ping bounced (logged off) is no reason to move, whispers of the last 30 s kept over a /reload (their bounce stays hidden); 5 (2026-12-14): no channel leave / join while chat is locked (a fight blocked the retry's leave); 4 (2026-12-11): a retry that got back in reads the list at once (the box said "rejoining..." for up to 5 min); 3 (2026-12-08): "not allowed" = try the same channel again before moving on
 
 VN.TAG, VN.SALT = "Vn", 52817        -- the one channel (hourly, per faction; salt + slot for the backups)
 VN.PREFIX       = "VOIDNET"          -- the guard's own messages: O ping, o answer, M moved, H hostile seen
 VN.OLD_DAYS     = 30                 -- an old channel stays this many days after its last old-version player
+-- the user, 2026-12-22: old-version players kept turning up, so the 30 days never ran out and every old channel stayed
+-- (each one a chat slot). All old channels go on this day (UTC days, as Net.Day); old versions then only share with
+-- each other until they update.
+VN.LEGACY_END   = 20810   -- the user, 12-22 evening: "then we need to convert to the swarm now" (it was 20815, 12-28): the old
+                           -- channels kept every client at the server's channel limit, so they go now (20810 = 12-23 UTC)
 VN.HEARD_LIVE   = 7200               -- someone who sent us an addon's prefix counts as running it this long
 VN.EXPLORE      = 0.25               -- chance a full pick trades one known user for one other member
 VN.SEEN_LIVE    = 7200               -- a one-channel read older than this no longer proves "new version"
 VN.MAX_SLOT     = 3
+VN.OLD_HOURS    = 24  -- channels of this many past hours are left when we join (refused / kept ones used up slots, 12-22)
 -- 5 pings a minute apart (the user, 2026-12-07: was 3 x 30 s; a Void player in a long boss fight, whispers held back,
 -- missed them and read as a hijacker, moving everyone to backups a griefer could squat)
 VN.PING_EVERY, VN.PING_TRIES, VN.PING_WAIT = 60, 5, 60
@@ -98,6 +104,26 @@ end
 VN.ChatLocked = chatLocked
 
 local function joinedTo(name) local id = name and GetChannelName(name); return id and id > 0 end
+-- in the game's channel list at all, also as a refused (disabled) entry: GetChannelName says 0 for those, so joinedTo
+-- missed them and they were never left (2026-12-22, live: 17 of the 20 channels a character can have, 6 of them our
+-- refused backups from earlier hours; every new join then "not allowed" / "invalid name")
+-- how many channels the game lists: joined, and refused (disabled) entries; for the saved log (2026-12-22: the
+-- server refused every join at 10 joined, or so it looked: each refusal now says how many there were)
+local function channelCounts()
+    if not GetChannelList then return 0, 0 end
+    local t, on, off = { GetChannelList() }, 0, 0
+    for i = 1, #t - 2, 3 do if t[i + 2] == true then off = off + 1 else on = on + 1 end end
+    return on, off
+end
+local function listed(name)
+    if not (GetChannelList and type(name) == "string") then return false end
+    local t, want = { GetChannelList() }, name:lower()
+    for i = 1, #t - 2, 3 do
+        local n = t[i + 1]
+        if type(n) == "string" and not (issecretvalue and issecretvalue(n)) and n:lower() == want then return true end
+    end
+    return false
+end
 
 local function hideFromChat(name)
     C_Timer.After(2, function()
@@ -213,6 +239,16 @@ function VN.BuildCore()
 
     function C:Attach(f, db)
         self.facades[#self.facades + 1] = f
+        -- the cut-over day for every addon on this PC, also an older one whose own copy doesn't know it (an old VoidMap
+        -- next to a new VoidGather shares this core but kept, and rejoined, its old channel: Astra release review
+        -- 12-22). Its "keep the old channel?" answers no from that day on: it leaves the channel and never rejoins.
+        if f.legacy and type(f.LegacyKept) == "function" and rawget(f, "LegacyKept") == nil then
+            local own = f.LegacyKept
+            f.LegacyKept = function(o, ...)
+                if Net.Day() >= VN.LEGACY_END then return false end
+                return own(o, ...)
+            end
+        end
         if type(db) == "table" then
             -- every Void addon's account data holds a copy (the last save wrote the same table to all of them,
             -- but an addon that was off last session has an older one): MERGE them, never pick one, because
@@ -342,7 +378,9 @@ function VN.BuildCore()
         local out = {}
         for s = 0, VN.MAX_SLOT do
             local a = channelFor(self.hour, s); if a ~= self.channel then out[#out + 1] = a end
-            out[#out + 1] = (channelFor(self.hour - 1, s))
+            -- the last day's, not only the last hour's: a channel kept from earlier (a refused entry, a reload in the
+            -- middle) stayed for good and used up a channel slot (2026-12-22)
+            for back = 1, VN.OLD_HOURS do out[#out + 1] = (channelFor(self.hour - back, s)) end
         end
         for _, o in ipairs(Net.OldDailyChannels(VN.TAG, VN.SALT, self.hour)) do out[#out + 1] = o end
         return out
@@ -380,7 +418,7 @@ function VN.BuildCore()
         end
         local leaving = false
         for _, old in ipairs(self:OldChannels()) do
-            if joinedTo(old) then LeaveChannelByName(old); leaving = true end
+            if joinedTo(old) or listed(old) then LeaveChannelByName(old); leaving = true end   -- (refused entries too)
         end
         if not leaving then return self:JoinNow() end
         -- The server takes a moment to let us go, and a join sent before that was refused (NOT_ALLOWED_IN_CHANNEL),
@@ -391,7 +429,7 @@ function VN.BuildCore()
             if self.channel ~= want then return end   -- moved on meanwhile: that move joins
             tries = tries + 1
             for _, old in ipairs(self:OldChannels()) do
-                if joinedTo(old) and tries < 12 then return C_Timer.After(0.5, after) end
+                if (joinedTo(old) or listed(old)) and tries < 12 then return C_Timer.After(0.5, after) end   -- (refused entries hold a slot too: Codex 12-22)
             end
             self:JoinNow()
         end
@@ -1012,7 +1050,7 @@ function VN.BuildCore()
             if a1 == "NOT_ALLOWED_IN_CHANNEL" or a1 == "WRONG_PASSWORD" or a1 == "BANNED" then
                 -- which refusal it was, in the saved log (2026-12-08: only another addon's log could tell)
                 local nm = type(a9) == "string" and a9 ~= "" and a9 or (type(a4) == "string" and not secret(a4) and a4:match("^%d+%.%s*(.+)$"))
-                if C:Ours(nm) then log("REFUSED", a1, nm) end
+                if C:Ours(nm) then local on, off = channelCounts(); log("REFUSED", a1, ("%s in %d off %d"):format(tostring(nm), on, off)) end
             end
             if a1 == "NOT_ALLOWED_IN_CHANNEL" then C_Timer.After(2, function() C:Guard() end) return end
             if type(a9) == "string" and a9:lower() == C.channel:lower() and (a1 == "WRONG_PASSWORD" or a1 == "BANNED") then
@@ -1139,6 +1177,7 @@ end
 function Obj:LegacyKept()
     if not self.legacy then return false end
     local Net = ns.WhisperNet
+    if Net.Day() >= VN.LEGACY_END then return false end   -- (cut-over day: every old channel goes)
     local from = math.max(tonumber(self.leg.lastOld) or 0, tonumber(self.leg.since) or Net.Day())
     return Net.Day() - from < VN.OLD_DAYS
 end
@@ -1148,7 +1187,7 @@ function Obj:LegacyInfo()
     local Net = ns.WhisperNet
     local from = math.max(tonumber(self.leg.lastOld) or 0, tonumber(self.leg.since) or Net.Day())
     return { channel = self.lname, kept = self:LegacyKept(), lastOld = self.leg.lastOld,
-             daysLeft = math.max(0, VN.OLD_DAYS - (Net.Day() - from)), old = self.oldNow }
+             daysLeft = math.max(0, math.min(VN.OLD_DAYS - (Net.Day() - from), VN.LEGACY_END - Net.Day())), old = self.oldNow }
 end
 
 -- An old-version player = on the old channel, never on the one channel. Only decided when the one

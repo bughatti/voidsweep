@@ -261,8 +261,13 @@ local function inDungeon()
     return inInst and (t == "party" or t == "raid")
 end
 local function gpsAlerts()
-    local loaded = C_AddOns and C_AddOns.IsAddOnLoaded and C_AddOns.IsAddOnLoaded("VoidGPS")
-    return loaded and not (VoidGPSDB and VoidGPSDB.rareAlerts == false)
+    -- the GPS runs (inside VoidMap since 0.5.0, or an old full VoidGPS): its global is there only then
+    local G = rawget(_G, "VoidGPS")
+    -- its saved data: VoidMap's while VoidMap runs the GPS, else the old VoidGPS's own (Codex 12-21)
+    local M = rawget(_G, "VoidMap")
+    local inMap = type(M) == "table" and type(M.partRunning) == "table" and M.partRunning.gps and not M.oldGPS
+    local db = inMap and rawget(_G, "VoidMapGPSDB") or rawget(_G, "VoidGPSDB")
+    return type(G) == "table" and G.SetRareAlerts ~= nil and not (db and db.rareAlerts == false)
 end
 local function dungeonAlert(unit, name, cls)
     local dead = UnitIsDead(unit)

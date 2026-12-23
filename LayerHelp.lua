@@ -12,7 +12,7 @@
 --
 -- Copied as-is into each addon that carries it (source: wow-addons/_shared/LayerHelp.lua).
 ----------------------------------------------------------------------
-if (select(2, ...) or {}).dungeonOff then return end   -- VoidMap Dungeon/Gate.lua: retail, or the old VoidDungeon addon is still running
+if (select(2, ...) or {}).netOff then return end   -- VoidMap Dungeon/Gate.lua: neither the quest guide nor the WoW Forever dungeon guide runs there
 local ADDON, ns = ...
 local H = {}
 ns.LayerHelp = H
@@ -35,7 +35,7 @@ end
 H.WHERE = {
     VoidLayer   = "the VoidLayer window's gear",
     VoidSweep   = "the Void hub (Help Void layer hopping)",
-    VoidQuest   = "VoidQuest's settings",
+    VoidQuest   = "VoidQuest's settings",   -- (VoidMap 0.5 runs it now: see VoidMap below)
     VoidBounty  = "VoidBounty's Settings tab",
     VoidHonor   = "VoidHonor's Settings (in the Void hub)",
     VoidGather  = "the Void hub (Help Void layer hopping)",
@@ -53,6 +53,9 @@ local REG = {
     VoidDungeon = { prio = 0.1, db = "VoidDungeonCharDB" },
     VoidMap     = { prio = 0.1, db = "VoidMapDungeonCharDB" },   -- VoidDungeon moved in (12-02)
 }
+-- VoidQuest moved into VoidMap (0.5): with the quest guide on, VoidMap takes VoidQuest's place and keeps its setting
+-- (VoidQuestCharDB.layer was handed over into VoidMapQuestCharDB)
+if ADDON == "VoidMap" and ns.questOff == false then REG.VoidMap = { prio = 0.4, db = "VoidMapQuestCharDB" } end
 local r = REG[ADDON]
 if r and ns.LayerCoreSettings then
     ns.LayerCoreSettings(r.prio, ADDON, function()

@@ -78,7 +78,7 @@ local function TITLE() return FOREVER() and "Players online" or "Players here" e
 -- is restored as it loads, so the last to load would win even if it was
 -- disabled last session and holds old settings. Each change is stamped, and as
 -- each addon loads the newest copy is kept.
-local HOSTS = { VoidGather = true, VoidSweep = true, VoidQuest = true, VoidLayer = true }   -- addons that carry this file
+local HOSTS = { VoidGather = true, VoidSweep = true, VoidQuest = true, VoidLayer = true, VoidMap = true }   -- addons that carry this file (VoidMap: the quest guide moved in, 0.5)
 local newest
 local loader = CreateFrame("Frame")
 loader:RegisterEvent("ADDON_LOADED")
