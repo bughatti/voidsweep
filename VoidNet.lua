@@ -49,7 +49,7 @@ if (select(2, ...) or {}).netOff then return end   -- VoidMap Dungeon/Gate.lua: 
 local _, ns = ...
 local VN = {}
 ns.VoidNet = VN
-local VERSION = 8   -- 8 (2026-12-22): every old per-addon channel goes now (VN.LEGACY_END); refusals log the channel counts; leave our channels of the last 24 hours, refused (disabled) entries too: they piled up to 17 of 20 slots and every join failed; 7 (2026-12-16): hide "You aren't in a party." while nobody else is in the group (DBM after a layer hop); 6 (2026-12-14): an owner whose ping bounced (logged off) is no reason to move, whispers of the last 30 s kept over a /reload (their bounce stays hidden); 5 (2026-12-14): no channel leave / join while chat is locked (a fight blocked the retry's leave); 4 (2026-12-11): a retry that got back in reads the list at once (the box said "rejoining..." for up to 5 min); 3 (2026-12-08): "not allowed" = try the same channel again before moving on
+local VERSION = 9   -- 9 (2026-12-22): kept out of our channel (full, or banned) is found by asking Void players inside (Q / q) + a refused retry: no more knocking that hour (nobody marked from it); refusals log the member count; 8 (2026-12-22): every old per-addon channel goes now (VN.LEGACY_END); refusals log the channel counts; leave our channels of the last 24 hours, refused (disabled) entries too: they piled up to 17 of 20 slots and every join failed; 7 (2026-12-16): hide "You aren't in a party." while nobody else is in the group (DBM after a layer hop); 6 (2026-12-14): an owner whose ping bounced (logged off) is no reason to move, whispers of the last 30 s kept over a /reload (their bounce stays hidden); 5 (2026-12-14): no channel leave / join while chat is locked (a fight blocked the retry's leave); 4 (2026-12-11): a retry that got back in reads the list at once (the box said "rejoining..." for up to 5 min); 3 (2026-12-08): "not allowed" = try the same channel again before moving on
 
 VN.TAG, VN.SALT = "Vn", 52817        -- the one channel (hourly, per faction; salt + slot for the backups)
 VN.PREFIX       = "VOIDNET"          -- the guard's own messages: O ping, o answer, M moved, H hostile seen
@@ -61,6 +61,7 @@ VN.LEGACY_END   = 20810   -- the user, 12-22 evening: "then we need to convert t
                            -- channels kept every client at the server's channel limit, so they go now (20810 = 12-23 UTC)
 VN.HEARD_LIVE   = 7200               -- someone who sent us an addon's prefix counts as running it this long
 VN.EXPLORE      = 0.25               -- chance a full pick trades one known user for one other member
+VN.RECENT_HEARD = 600                -- a Void player heard within this (s) is picked before older ones (fewer offline whispers)
 VN.SEEN_LIVE    = 7200               -- a one-channel read older than this no longer proves "new version"
 VN.MAX_SLOT     = 3
 VN.OLD_HOURS    = 24  -- channels of this many past hours are left when we join (refused / kept ones used up slots, 12-22)
@@ -78,6 +79,8 @@ VN.HOSTILE_FOR  = 86400              -- a hostile mark lasts 24 hours
 VN.WITNESSES    = 3                  -- different Void players who must report the same hostile act
 VN.TELL         = 12                 -- players told "we moved"
 VN.SPREAD       = 12                 -- players told "hostile seen"
+VN.ASK_INSIDE   = 3                  -- Void players asked "are you inside?" when our channel refuses us (ban check)
+VN.ASK_AGAIN    = 300                -- asked again after this long (s) if the channel still refuses us
 VN.SEND_EVERY   = 1.1                -- the game allows ~1 a second per prefix
 -- "not allowed in channel" with no ban or password behind it: try the same channel again after these waits (s)
 -- before it counts as refused. 2026-12-08, live: right after a loading screen the game turned us away from the
@@ -286,6 +289,7 @@ function VN.BuildCore()
                     -- so a /reload walked the refused backups again)
                     st.lastResort = tonumber(saved.lastResort)
                     st.refused = type(saved.refused) == "table" and saved.refused or nil
+                    st.banned = type(saved.banned) == "table" and saved.banned or nil   -- (the hour's ban on us: Codex 12-22)
                 end
             end
             self.dbs[#self.dbs + 1] = db
@@ -437,6 +441,7 @@ function VN.BuildCore()
     end
     function C:JoinNow()
         if chatLocked() then return self:Join() end   -- (Join waits for the lockdown to end)
+        if self.bannedFrom == self.channel then return end   -- banned here this hour: no knocking (Guard ends it if we're let in)
         if not joinedTo(self.channel) then
             self.joinedAt = time()
             JoinTemporaryChannel(self.channel, self.pw)
@@ -479,7 +484,7 @@ function VN.BuildCore()
             if self.channel == ch and joinedTo(ch) then self.main:RequestRoster(true) end
         end
         C_Timer.After(soft and VN.SOFT_WAIT[n] or 3, function()
-            if self.channel ~= ch then return done() end
+            if self.channel ~= ch or self.bannedFrom == ch then return done() end   -- (banned meanwhile: stop)
             self:JoinNow()
             C_Timer.After(5, function()
                 done()
@@ -596,15 +601,84 @@ function VN.BuildCore()
         if not self.G.stuck then self.G.stuck = true; self.G.stuckAt = time(); log("NO_BACKUP_LEFT", reason) end
     end
 
+    -- Banned from our own channel (2026-12-22, the user: "i thought we had built this to stop this from happening";
+    -- "start on the ban handling"). Outside a channel the game only says "not allowed", the same as a passing refusal,
+    -- and the guard's ban detection only sees bans of OTHERS (from inside). Live 12-22: the network channel refused
+    -- Vede again and again while a brand-new channel joined fine. So on a refusal we ask Void players we know whether
+    -- THEY are inside that channel (Q / q). Void players inside while our retry is refused too = we were put out: stop
+    -- knocking for the hour (every try leaves a dead entry in the channel list until logout) and keep sharing with the
+    -- players heard from. Nobody is marked from this (Codex 12-22: one lying answer could frame an innocent owner, and a
+    -- moderator may have done it): the players inside see the game's own "X banned Y" notice, which names who did it,
+    -- and the guard's witness rule (Witness / 3 reports) acts on that.
+    function C:AskInside()
+        local ch, a = self.channel, self.askedInside
+        if a and a.ch == ch and time() - a.t < VN.ASK_AGAIN then return end   -- (again after a while: a later ban)
+        a = { ch = ch, to = {}, inside = {}, t = time() }
+        self.askedInside = a
+        local n = 0
+        for _, name in ipairs(self:FreshList()) do
+            if n >= VN.ASK_INSIDE then break end
+            n = n + 1
+            a.to[name] = true
+            self:Send(name, ("Q:%d:%d"):format(self.slot, self.hour))
+        end
+        if n > 0 then log("ASKED_INSIDE", tostring(n), ch) end
+    end
+    -- an answer: only noted (Guard decides, once our retry is refused as well)
+    function C:OnInsideAnswer(sender, s, h, inside, owner, count)
+        local a = self.askedInside
+        if not (a and a.ch == self.channel and a.to[sender]) then return end   -- only answers we asked for
+        if tonumber(h) ~= self.hour or tonumber(s) ~= self.slot or inside ~= "1" then return end
+        if a.inside[sender] then return end
+        a.inside[sender] = owner ~= "-" and Net.Canon(owner) or "?"
+        a.members = math.max(a.members or 0, tonumber(count) or 0)   -- (how full it is, as they see it)
+        log("INSIDE_SAYS", sender, tostring(count))
+    end
+    -- Void players are inside, and the retry was refused too: we are kept out (the channel may be full: the game
+    -- only ever said "not allowed", never "banned", 12-22; or an owner / moderator put us out)
+    function C:BannedHere()
+        local a, ch = self.askedInside, self.channel
+        if not (a and a.ch == ch and next(a.inside)) then return false end
+        if (tonumber(self.retried and self.retried[ch]) or 0) < 1 then return false end   -- not before a retry failed
+        local n, owners, owner = 0, {}, nil
+        for _, o in pairs(a.inside) do
+            n = n + 1
+            owners[o] = (owners[o] or 0) + 1
+            if o ~= "?" and owners[o] >= 2 then owner = o end   -- (shown only when 2 agree; never marked)
+        end
+        self.bannedFrom = ch
+        self.G.bannedMe = { ch = ch, owner = owner, at = time() }
+        self.state.banned = { ch = ch, hour = self.hour, slot = self.slot }   -- (kept for a /reload this hour)
+        log("KEPT_OUT", owner or "?", ("%d Void player%s inside, %d members"):format(n, n == 1 and "" or "s", a.members or 0))
+        self:RefusedHere()[self.slot] = true
+        self.retrying, self.retrySoft = nil, nil
+        self:Notify()
+        return true
+    end
+
     function C:Guard()
         if not self.channel then return end
         if self.retrying == self.channel then return end   -- a retry of this channel is under way
+        if self.bannedFrom == self.channel then
+            -- put out by its owner: no more knocking this hour; in after all (a join that went through, an unban): over
+            if not (joinedTo(self.channel) and not Net.Blocked(self.channel)) then return end
+            self.bannedFrom, self.G.bannedMe, self.askedInside = nil, nil, nil
+            self.state.banned = nil
+            self:RefusedHere()[self.slot] = nil   -- (it let us in: a move may come back to it; Codex Astra 12-23)
+            log("BAN_OVER", self.channel)
+        end
         if Net.Blocked(self.channel) or Net.Refused(self.channel) then
             -- no leave / join while the game holds chat (combat, some fights): it blocks LeaveChannelByName from an
             -- addon (2026-12-13, live: a retry's 5 s re-check landed in a fight, ADDON_ACTION_BLOCKED). Join waits
             -- for the lockdown to end, joins, and its own 12 s check brings us back here.
             if chatLocked() then return self:Join() end
             local hard = Net.Refused(self.channel)   -- banned / another password (the game said so)
+            -- only the plain "not allowed" (a password change or the game's own BANNED notice: the backups, as before;
+            -- members inside would truthfully say "inside" after a password change: Codex 12-22)
+            if not hard then
+                if self:BannedHere() then return end   -- Void players inside and our retry refused too: stop knocking
+                self:AskInside()   -- are Void players inside it? (answers are noted; a refused retry then decides)
+            end
             -- refused while settled in it (not a fresh join: the leave/join race), soon after someone gained power
             -- there: they put us out. Marked here only (one player's view; nothing shared; a soft mark never acts)
             local p = self.power
@@ -622,6 +696,10 @@ function VN.BuildCore()
         -- (really in, not just out of the list between a leave and a join)
         if self.retried and self.retried[self.channel] and self.retrying ~= self.channel and joinedTo(self.channel) then
             self.retried[self.channel] = nil
+        end
+        -- (and the "who's inside" answers: a later refusal asks afresh, never reuses answers from before we got in; Codex)
+        if self.askedInside and self.askedInside.ch == self.channel and self.retrying ~= self.channel and joinedTo(self.channel) and not Net.Blocked(self.channel) then
+            self.askedInside = nil
         end
         if self.recovering and self.G.stuck then   -- the 5-minute retry got in: sharing again
             self.G.stuck, self.G.stuckAt, self.recovering = nil, nil, nil
@@ -978,6 +1056,22 @@ function VN.BuildCore()
             local who, kind, h = msg:match("^H:([^:]+):(%u[%u_]+):(%d+)$")
             if not knew then return end   -- only Void players we already knew can vouch
             self:OnHostileReport(sender, who, kind, h)
+        elseif tag == "Q" then
+            -- "are you in channel (slot, hour), and who owns it?" (a Void player the channel refuses: AskInside)
+            local s, h = msg:match("^Q:(%d):(%d+)$")
+            if not (s and h) or not knew then return end
+            local now = time()
+            self.answeredQ = self.answeredQ or {}
+            if self.answeredQ[sender] and now - self.answeredQ[sender] < 30 then return end
+            self.answeredQ[sender] = now
+            local ch = channelFor(tonumber(h), tonumber(s))
+            local inside = joinedTo(ch) and not Net.Blocked(ch)
+            local here = inside and ch == self.channel
+            local owner = here and self.owner or nil
+            self:Send(sender, ("q:%s:%s:%d:%s:%d"):format(s, h, inside and 1 or 0, validName(owner) and owner or "-", here and (tonumber(self.main.count) or 0) or 0))
+        elseif tag == "q" then
+            local s, h, inside, owner, count = msg:match("^q:(%d):(%d+):([01]):([^:]+):(%d+)$")
+            if s then self:OnInsideAnswer(sender, s, h, inside, owner, count) end
         end
     end
 
@@ -991,6 +1085,8 @@ function VN.BuildCore()
             self.owner and (self.owner == self.me and "you" or (self:Fresh(self.owner) and "a Void player" or "not heard from yet")) or "not seen yet",
             #self:FreshList(), #self:FreshList() == 1 and "" or "s", hostile)
         if self.G.stuck then lines[#lines + 1] = "VoidNet: every backup of this hour was taken; still sharing with players heard from." end
+        local b = self.G.bannedMe
+        if b and b.ch == self.channel then lines[#lines + 1] = "VoidNet: this hour's channel keeps you out (it may be full, or you were banned); still sharing with players heard from, and the next hour's channel is a new try." end
         local why = Net.BlockReason(self.channel)
         if why then lines[#lines + 1] = why end
         return lines
@@ -1050,7 +1146,13 @@ function VN.BuildCore()
             if a1 == "NOT_ALLOWED_IN_CHANNEL" or a1 == "WRONG_PASSWORD" or a1 == "BANNED" then
                 -- which refusal it was, in the saved log (2026-12-08: only another addon's log could tell)
                 local nm = type(a9) == "string" and a9 ~= "" and a9 or (type(a4) == "string" and not secret(a4) and a4:match("^%d+%.%s*(.+)$"))
-                if C:Ours(nm) then local on, off = channelCounts(); log("REFUSED", a1, ("%s in %d off %d"):format(tostring(nm), on, off)) end
+                if C:Ours(nm) then
+                    -- the channel's last member count we read (a full channel may be why: 12-22, the game never said
+                    -- "banned", only "not allowed")
+                    local on, off = channelCounts()
+                    local members = (type(nm) == "string" and nm:lower() == tostring(C.channel):lower()) and tonumber(C.main.count) or nil
+                    log("REFUSED", a1, ("%s in %d off %d members %s"):format(tostring(nm), on, off, members and tostring(members) or "?"))
+                end
             end
             if a1 == "NOT_ALLOWED_IN_CHANNEL" then C_Timer.After(2, function() C:Guard() end) return end
             if type(a9) == "string" and a9:lower() == C.channel:lower() and (a1 == "WRONG_PASSWORD" or a1 == "BANNED") then
@@ -1086,6 +1188,12 @@ function VN.BuildCore()
             if s0 ~= math.floor(s0) or s0 < 0 or s0 > VN.MAX_SLOT then s0 = 0 end
             -- fell back this hour (FALLBACK): stay on the channel we fell back to (its slot is the saved one)
             if tonumber(self.state.lastResort) == self.hour then self.lastResort = self.hour end
+            -- banned from this hour's channel before a /reload: still out, no knocking (Codex 12-22)
+            local b = self.state.banned
+            if type(b) == "table" and tonumber(b.hour) == self.hour and b.ch == channelFor(self.hour, tonumber(b.slot) or 0) then
+                self.bannedFrom = b.ch
+                self.G.bannedMe = { ch = b.ch, at = time() }
+            end
             if s0 > 0 and self.slot == 0 and hourNow() == self.hour then
                 self.slot = s0
                 self.channel, self.pw = channelFor(self.hour, s0)
@@ -1277,8 +1385,19 @@ function Obj:Pick(k)
             out[#out + 1] = table.remove(list, math.random(#list))
         end
     end
+    -- players heard in the last few minutes first: one heard 2 hours ago has often logged off, and every whisper to them
+    -- comes back "No player named ... is currently playing" (12-22 chat log: 25 of those in 9 minutes; the server counts them)
+    local function age(n)
+        local t, p = self.heard[n], self.core.state.peers[n]
+        local a = t and (now - t) or math.huge
+        if p then a = math.min(a, time() - p) end
+        return a
+    end
+    local recent, older = {}, {}
+    for _, n in ipairs(known) do if age(n) <= VN.RECENT_HEARD then recent[#recent + 1] = n else older[#older + 1] = n end end
     local out = {}
-    take(known, k, out)
+    take(recent, k, out)
+    if #out < k then take(older, k - #out, out) end
     if #out < k then
         take(other, k - #out, out)
     elseif #other > 0 and k > 1 and math.random() < VN.EXPLORE then

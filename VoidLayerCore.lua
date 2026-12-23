@@ -167,19 +167,25 @@ function ns.LayerCoreBuild(owner)
     -- "Layer helpers" (players running the layer engine, less the ones who said Help others is off).
     -- Only when VoidLayer runs the core: VoidSweep has its own line.
     C.offNames = {}   -- name -> GetTime() of their "no:off" answer (a table field: locals are at the limit)
+    -- Layer helpers = the Void players on the one channel (net:Void(): offline-marked and hostile left out), less the ones
+    -- who said Help others is off. Every public addon on that channel carries this engine (VoidGather, VoidHonor, VoidLayer,
+    -- VoidMap, VoidSweep). It counted the old layer channel + players heard since login until 12-22: with the old channels
+    -- gone it showed 0 next to 193 on VoidNet (the user, 12-23).
+    function C.Helpers()
+        local n = net and net:Void()
+        if not n then return nil end
+        for name, t in pairs(C.offNames) do
+            if GetTime() - t > 3600 then C.offNames[name] = nil else n = n - 1 end
+        end
+        return math.max(0, n)
+    end
     local function publish()
         -- every Void addon carries the engine now (2026-11-17): the two lines show whichever one runs it
         if not _G.VoidPresence or not net then return end
         local note = Net.BlockNote(net:Channel())
         local void = net:Void()
         _G.VoidPresence:Set("VoidNet", "VoidNet", void or 0, false, void ~= nil, note)
-        local helpers = net:Others()
-        if helpers then
-            for name, t in pairs(C.offNames) do
-                if GetTime() - t > 3600 then C.offNames[name] = nil else helpers = helpers - 1 end
-            end
-            helpers = math.max(0, helpers)
-        end
+        local helpers = C.Helpers()
         _G.VoidPresence:Set("VoidLayer", "Layer helpers", helpers or 0, false, helpers ~= nil, note)
     end
     net = ns.VoidNet.New({ prefix = PREFIX, legacy = { tag = DAILY_TAG, salt = DAILY_SALT }, db = S(),
@@ -296,7 +302,7 @@ function ns.LayerCoreBuild(owner)
         return out
     end
 
-    function C:Online() return net:Others() end
+    function C:Online() return C.Helpers() end
     function C:Channel() return net:Channel() end
     function C:BlockReason() return Net.BlockReason(net:Channel()) end
     function C:Void() return net:Void() end
@@ -307,7 +313,7 @@ function ns.LayerCoreBuild(owner)
     function C:NetReport()
         net:RequestRoster(true)
         C_Timer.After(3.5, function()
-            local why, others, void = Net.BlockReason(net:Channel()), net:Others(), net:Void()
+            local why, others, void = Net.BlockReason(net:Channel()), C.Helpers(), net:Void()
             if why then say("|cffff5555" .. why .. "|r")
             elseif not others then say("couldn't read the member list yet, try again in a few seconds.")
             else say(("%d other Void player%s of your faction online, %d running the layer engine."):format(void or 0, (void or 0) == 1 and "" or "s", others)) end

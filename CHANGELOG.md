@@ -1,5 +1,10 @@
 # VoidSweep Changelog
 
+## 0.2.60 — 2026-12-23
+- **WoW Forever, fixed: "Layer helpers" showed 0.** Since the 12-22 update the Players online box and the layer window only counted players heard from since you logged in. They now count the Void players on the shared channel (every one of them can help you hop), less those who turned Help others off.
+- **WoW Forever: when the Void sharing channel won't let you in,** the addon asks Void players who are inside. If they are, it stops knocking for the rest of the hour (every try leaves a dead channel entry until you log out), keeps sharing with the players it has heard from, and tries the next hour's channel. The status line says the channel "keeps you out (it may be full, or you were banned)".
+- Fewer hidden whispers to players who have logged off: Void players heard from in the last few minutes are asked first, and a player who turned out to be offline is left alone for an hour (was 30 minutes).
+
 ## 0.2.59 — 2026-12-22
 - **WoW Forever, fixed: Void sharing stuck on "blocked".** Each Void addon also kept its own old channel, and channels the game refused stayed in your list, until every chat channel slot the game allows was full and no channel could be joined. Void addons now use one channel only, leave the old ones and clean up after themselves. Versions before this one only reach each other: update all your Void addons.
 - The Void addons panel matches VoidBars 2.0.2 ("Bars & combat" with its parts listed under it).

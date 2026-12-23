@@ -170,7 +170,7 @@ end
 -- Marks are timed with time(), not GetTime(). Since 2026-11-09 they're never saved (the user:
 -- "get rid of the offline list"): the addons pass a fresh table, so after a /reload the count can
 -- include logged-off members until their next bounce (5 -> 2 within a minute, live 11-07).
-local UNREACH_FOR = 1800   -- a marked player may be whispered again after this
+local UNREACH_FOR = 3600   -- a marked player may be whispered again after this (was 30 min; 12-22: fewer "No player named" bounces)
 local BOUNCE_WAIT = 5      -- the "No player named" line comes back well within this
 local STALE_MARK  = 7200   -- busy channel only: marks older than this stop being counted
 
