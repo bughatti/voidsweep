@@ -105,6 +105,7 @@ VN.SHARDS       = 2
 VN.SHARD_SALT   = 1000               -- half k's channels: salt + k * this (+ slot)
 VN.NAMES_MAX    = 8                  -- names in one "n" answer
 VN.OTHER_FRESH  = 900                -- the other half's count is shown this long after it was told (s)
+VN.LOBBY_FRESH  = 150                -- a leader's lobby list counts in the box this long after it was read (s)
 VN.KNOCK_EVERY  = 300                -- kept out of our channel: knock again this often (a full channel frees up)
 VN.PEEK_ODDS    = 3                  -- nobody knows the other half: about this many of our half peek each 5 minutes
 VN.PEEK_NAMES   = 40                 -- names kept from a peek
@@ -1473,6 +1474,19 @@ function VN.BuildCore()
         end
         self.lobby = self.lobby or Net.New(name, function()
             local r, lb = self.secretOn, self.lobby
+            -- (its list counts in the box too: LiveLobby; redrawn only when its count or members changed, at most twice a
+            -- minute: the box counts names once across both lists, so the same count with other names can change it,
+            -- Codex Astra 12-24)
+            if lb and lb.channel == self.lobbyName and lb.count then
+                -- (a list that had gone stale counts again from now: redrawn even when it's the same, Astra 12-24)
+                if not self:LiveLobby() then self.lobbyShown = nil end
+                self.lobbyAt = time()
+                local names = {}
+                for i, n in ipairs(lb.roster or {}) do names[i] = n end
+                table.sort(names)
+                local sig = lb.count .. ":" .. table.concat(names, ",")
+                if self.lobbyShown ~= sig then self.lobbyShown = sig; self:Notify() end
+            end
             if not (r and lb and lb.channel == self.lobbyName) or r.trial then return end   -- (never one on trial: Codex Sol)
             local msg, n = self:SecretMsg(r), 0
             for _, m in ipairs(lb.roster or {}) do
@@ -1486,6 +1500,15 @@ function VN.BuildCore()
         end, {})
         if self.lobby.channel ~= name then self.lobby:SetChannel(name) end
         self.lobby:RequestRoster(true)
+    end
+    -- the lobby a leader sits in beside its random channel, while its list is fresh and we're still in it: the box
+    -- counts its members too (the user 12-24: "a couple days ago we had hundreds, are we not part of that channel
+    -- anymore": a leader on a random channel showed only its own channel, 1 member, and the players heard from)
+    function C:LiveLobby()
+        local lb = self.lobby
+        if not (lb and self.secretOn and self.lobbyName and lb.channel == self.lobbyName and lb.channel ~= self.channel) then return nil end
+        if not lb.count or time() - (self.lobbyAt or 0) > VN.LOBBY_FRESH or not joinedTo(lb.channel) then return nil end
+        return lb
     end
     -- a channel on trial: its owner turned out trusted (ok) or not
     function C:EndTrial(ok, why)
@@ -1870,7 +1893,15 @@ function VN.BuildCore()
         local names, count = {}, 0
         if k == self.shard then
             count = tonumber(self.main.count) or 0
-            for _, n in ipairs(self.main.roster or {}) do names[#names + 1] = n end
+            local seen = {}
+            for _, n in ipairs(self.main.roster or {}) do seen[n] = true; names[#names + 1] = n end
+            -- a leader on a random channel: the lobby it sits in is our half too (else it would tell "1")
+            local lb = self:LiveLobby()
+            if lb then
+                count = math.max(count, tonumber(lb.count) or 0)
+                for _, n in ipairs(lb.roster or {}) do if not seen[n] then seen[n] = true; names[#names + 1] = n end end
+                count = math.max(count, #names + 1)   -- (both lists' distinct names, us included)
+            end
         else
             for _, n in ipairs(self:OtherContacts()) do names[#names + 1] = n end
         end
@@ -1946,6 +1977,8 @@ function VN.BuildCore()
         local mine = self.state.mine
         lines[#lines + 1] = ("VoidNet: %d trusted player%s known (a month of confirmed data); you have shared data on %d day%s."):format(
             tn, tn == 1 and "" or "s", type(mine) == "table" and tonumber(mine.d) or 0, (type(mine) == "table" and tonumber(mine.d) == 1) and "" or "s")
+        local lb = self:LiveLobby()
+        if lb then lines[#lines + 1] = ("VoidNet: %d in the lobby (your half's usual channel), counted too."):format(math.max(0, (tonumber(lb.count) or 1) - 1)) end
         local oc = self:OtherCount()
         if oc > 0 then lines[#lines + 1] = ("VoidNet: %d on the other half's channel (told %d min ago)."):format(oc, math.floor((time() - self.otherCount.at) / 60)) end
         local why = Net.BlockReason(self.channel)
@@ -2406,12 +2439,22 @@ function Obj:Void()
             end
         end
     end
+    local mine = core.main:Others() or 0
     if core.main.count then
         known = true
         add(core.main.roster)
-        -- (+ the other half's channel, as one of its members told us: a list we can't read)
-        floor = math.max(floor, (core.main:Others() or 0) + core:OtherCount())
     end
+    -- a leader on a random channel also sits in the lobby (our half's usual channel): its members count too. Our half =
+    -- the distinct names of both lists (n so far), never less than either channel's own number (a big list is read only
+    -- in part); the two numbers aren't added (a leader and the players already moved can be in both)
+    local lb = core:LiveLobby()
+    if lb then
+        known = true
+        add(lb.roster)
+        mine = math.max(mine, lb:Others() or 0, n)
+    end
+    -- (+ the other half's channel, as one of its members told us: a list we can't read)
+    if core.main.count or lb then floor = math.max(floor, mine + core:OtherCount()) end
     for _, f in ipairs(core.facades) do
         local l = f.legacy
         if l and l.count and f:LegacyKept() then
