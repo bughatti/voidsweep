@@ -1,5 +1,9 @@
 # VoidSweep Changelog
 
+## 0.2.61 — 2026-12-23
+- **WoW Forever: the Void sharing network is now two halves.** The shared channel had grown to about 240 players, and the game started turning late joiners away ("blocked" right after logging in, or after the network moved channels). Each player now uses one of two channels, picked from their name, and the two halves tell each other how many are on the other side and who, so the Players online count still covers everyone and shared data still crosses over. Older versions all stay in the first half: update every Void addon.
+- **WoW Forever, fixed: kept out of the channel for the rest of the hour.** When the channel won't let you in, the addon now tries again every 5 minutes, and a /reload tries again straight away. The status line no longer says you were banned: the game only says "not allowed", and a full channel is the likely reason.
+
 ## 0.2.60 — 2026-12-23
 - **WoW Forever, fixed: "Layer helpers" showed 0.** Since the 12-22 update the Players online box and the layer window only counted players heard from since you logged in. They now count the Void players on the shared channel (every one of them can help you hop), less those who turned Help others off.
 - **WoW Forever: when the Void sharing channel won't let you in,** the addon asks Void players who are inside. If they are, it stops knocking for the rest of the hour (every try leaves a dead channel entry until you log out), keeps sharing with the players it has heard from, and tries the next hour's channel. The status line says the channel "keeps you out (it may be full, or you were banned)".

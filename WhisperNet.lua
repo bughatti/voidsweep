@@ -388,7 +388,9 @@ function Net.BlockReason(channel)
         return ("the game turned you away from %s for a moment (it does that right after a loading screen); trying it again."):format(channel)
     end
     if Net.Blocked(channel) then
-        return ("the game won't let you into %s (its owner banned this character). Sharing can't count or reach players until that's lifted."):format(channel)
+        -- (the game only says "not allowed" here, never why; 2026-12-23 live: 244 members inside = most likely full. It
+        -- used to say "its owner banned this character", a guess shown as fact)
+        return ("the game won't let you into %s (it says \"not allowed\"; the channel may be full). Sharing still reaches players heard from lately; VoidNet tries again every 5 minutes."):format(channel)
     end
     local r = Net.Refused(channel)
     if r == "WRONG_PASSWORD" then

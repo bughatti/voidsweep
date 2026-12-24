@@ -28,6 +28,10 @@
 --     (names and time only, deleted after 2 hours, never shown or shared), so a /reload under attack
 --     still reaches them.
 --
+-- TWO HALVES (VERSION 10, 2026-12-23). A full channel turned late joiners away, so the network is two halves, each with
+-- its own hourly channel, backups and protection; a player's half comes from their name. The halves tell each other
+-- their count and some names (N / n) so the players box and sharing still cover both. See VN.SHARDS.
+--
 -- OLD VERSIONS. Each addon's OLD channel (VoidQuest "Vq", VoidLayer "Vl", VoidSweep "Vs", VoidGather "Vg",
 -- VoidBounty "Vb" hourly) is kept while players on an old version are on it (members of the old channel
 -- who never show up on the one channel), and dropped 30 days after the last one. Messages are unchanged.
@@ -49,7 +53,9 @@ if (select(2, ...) or {}).netOff then return end   -- VoidMap Dungeon/Gate.lua: 
 local _, ns = ...
 local VN = {}
 ns.VoidNet = VN
-local VERSION = 9   -- 9 (2026-12-22): kept out of our channel (full, or banned) is found by asking Void players inside (Q / q) + a refused retry: no more knocking that hour (nobody marked from it); refusals log the member count; 8 (2026-12-22): every old per-addon channel goes now (VN.LEGACY_END); refusals log the channel counts; leave our channels of the last 24 hours, refused (disabled) entries too: they piled up to 17 of 20 slots and every join failed; 7 (2026-12-16): hide "You aren't in a party." while nobody else is in the group (DBM after a layer hop); 6 (2026-12-14): an owner whose ping bounced (logged off) is no reason to move, whispers of the last 30 s kept over a /reload (their bounce stays hidden); 5 (2026-12-14): no channel leave / join while chat is locked (a fight blocked the retry's leave); 4 (2026-12-11): a retry that got back in reads the list at once (the box said "rejoining..." for up to 5 min); 3 (2026-12-08): "not allowed" = try the same channel again before moving on
+local VERSION = 10   -- 10 (2026-12-23): the network in TWO halves (a channel each, picked by name), each half
+-- told the other's count and some names (N / n); kept out of a channel = knock again every 5 minutes, nothing saved
+-- over a /reload; 9 (2026-12-22): kept out of our channel (full, or banned) is found by asking Void players inside (Q / q) + a refused retry: no more knocking that hour (nobody marked from it); refusals log the member count; 8 (2026-12-22): every old per-addon channel goes now (VN.LEGACY_END); refusals log the channel counts; leave our channels of the last 24 hours, refused (disabled) entries too: they piled up to 17 of 20 slots and every join failed; 7 (2026-12-16): hide "You aren't in a party." while nobody else is in the group (DBM after a layer hop); 6 (2026-12-14): an owner whose ping bounced (logged off) is no reason to move, whispers of the last 30 s kept over a /reload (their bounce stays hidden); 5 (2026-12-14): no channel leave / join while chat is locked (a fight blocked the retry's leave); 4 (2026-12-11): a retry that got back in reads the list at once (the box said "rejoining..." for up to 5 min); 3 (2026-12-08): "not allowed" = try the same channel again before moving on
 
 VN.TAG, VN.SALT = "Vn", 52817        -- the one channel (hourly, per faction; salt + slot for the backups)
 VN.PREFIX       = "VOIDNET"          -- the guard's own messages: O ping, o answer, M moved, H hostile seen
@@ -87,6 +93,21 @@ VN.SEND_EVERY   = 1.1                -- the game allows ~1 a second per prefix
 -- channel we'd been in for 40 minutes, the backup too, then let us back in; the guard had read it as a ban and
 -- used up every backup in 30 s: "blocked" until the next hour.
 VN.SOFT_WAIT    = { 20, 40, 80 }
+-- TWO HALVES (2026-12-23, live: the network channel had 244 members and turned late joiners away with "not allowed",
+-- while new, empty channels always let them in; Blizzard publishes no limit, but every refusal since 12-22 fits a
+-- full channel). Each player's half comes from their name, so every client works out anyone's half the same way;
+-- half 0 keeps the old channel names (older versions are all there), half 1 has its own hourly channels, backups and
+-- owner checks. The halves tell each other their count and a few names (N / n), so the players box still counts
+-- everyone and sharing still crosses over.
+VN.SHARDS       = 2
+VN.SHARD_SALT   = 1000               -- half k's channels: salt + k * this (+ slot)
+VN.NAMES_MAX    = 8                  -- names in one "n" answer
+VN.OTHER_FRESH  = 900                -- the other half's count is shown this long after it was told (s)
+VN.KNOCK_EVERY  = 300                -- kept out of our channel: knock again this often (a full channel frees up)
+VN.PEEK_ODDS    = 3                  -- nobody knows the other half: about this many of our half peek each 5 minutes
+VN.PEEK_NAMES   = 40                 -- names kept from a peek
+VN.PEEK_CROWD   = 3                  -- a peek that saw fewer than this tries the next slot next time
+VN.ASK_COLD     = 60                 -- no contact with the other half: ask our half for names this often (s)
 
 local function secret(v) return issecretvalue and issecretvalue(v) or false end
 local function hourNow()
@@ -140,6 +161,15 @@ end
 
 local function validName(n) return type(n) == "string" and n ~= "" and #n <= 48 and not n:find("[|:\n]") and not secret(n) end
 
+-- a player's half of the network: from the name alone, the same on every client
+local function shardOf(name)
+    if type(name) ~= "string" or name == "" or secret(name) then return 0 end
+    local h, s = 0, name:lower()
+    for i = 1, #s do h = (h * 31 + s:byte(i)) % 1000003 end
+    return h % VN.SHARDS
+end
+VN.ShardOf = shardOf
+
 ----------------------------------------------------------------------
 -- The core: one per PC, built by the newest copy loaded (all files are loaded before any addon asks)
 ----------------------------------------------------------------------
@@ -163,7 +193,9 @@ function VN.BuildCore()
     -- saved state (one table, put in every attached addon's saved data; the newest one found is kept)
     C.state = { stamp = 0, peers = {}, hostile = {}, log = {} }
     C.me = Net.Me()
-
+    C.shard = shardOf(C.me)   -- our half of the network (see VN.SHARDS)
+    C.vouched = {}            -- [name] = time(): told by a Void player that it's on the other half's channel (N / n)
+    C.otherCount = nil        -- { n, at }: the other half's channel count, as one of its members told us
     local function log(kind, a, b)
         local l = C.state.log
         -- the same line again within 10 s is counted on the last one (2026-12-08: 15 "invalid name" notices in
@@ -221,6 +253,9 @@ function VN.BuildCore()
         local t = self.seen[name]
         if t and time() - t < VN.PEER_FRESH then return true end
         for _, n in ipairs(self.main.roster or {}) do if n == name then return true end end
+        -- on the other half's channel, as a Void player of ours told us (we can't read that list ourselves)
+        local v = self.vouched[name]
+        if v and time() - v < VN.PEER_FRESH then return true end
         return false
     end
     function C:Peer(name, member)
@@ -250,6 +285,35 @@ function VN.BuildCore()
             f.LegacyKept = function(o, ...)
                 if Net.Day() >= VN.LEGACY_END then return false end
                 return own(o, ...)
+            end
+        end
+        -- An older addon's copy (before the halves) has its own count and Pick, which know nothing of the other half:
+        -- the core adds it here, so its players box counts both halves and its sharing can reach the other half too
+        -- (Codex Astra 12-23)
+        if not rawget(f, "halves") and type(f.Void) == "function" and type(f.Pick) == "function" then
+            local ownVoid, ownPick = f.Void, f.Pick
+            f.Void = function(o, ...)
+                local n = ownVoid(o, ...)
+                local add = self:OtherCount()
+                if n and add > 0 then return math.max(n, (self.main:Others() or 0) + add) end
+                return n
+            end
+            f.Pick = function(o, k, ...)
+                local out = ownPick(o, k, ...)
+                if type(out) ~= "table" or type(k) ~= "number" then return out end
+                local used = {}
+                for _, n in ipairs(out) do used[n] = true end
+                local more = {}
+                for _, n in ipairs(self:VouchedList()) do if not used[n] then more[#more + 1] = n end end
+                if #more == 0 then return out end
+                if #out >= k then
+                    -- a full pick: now and then one of them goes to the other half (as the new Pick's explore step;
+                    -- Codex Sol 12-23: a full list never let the other half in)
+                    if k > 1 and math.random() < VN.EXPLORE then out[#out] = more[math.random(#more)] end
+                    return out
+                end
+                while #out < k and #more > 0 do out[#out + 1] = table.remove(more, math.random(#more)) end
+                return out
             end
         end
         if type(db) == "table" then
@@ -287,7 +351,7 @@ function VN.BuildCore()
                     st.log = type(saved.log) == "table" and saved.log or st.log
                     -- the hour's fallback and the channels that refused us (2026-12-07; Sol: they were never merged,
                     -- so a /reload walked the refused backups again)
-                    st.lastResort = tonumber(saved.lastResort)
+                    st.lastResort, st.lastResortK = tonumber(saved.lastResort), tonumber(saved.lastResortK)
                     st.refused = type(saved.refused) == "table" and saved.refused or nil
                     st.banned = type(saved.banned) == "table" and saved.banned or nil   -- (the hour's ban on us: Codex 12-22)
                 end
@@ -305,8 +369,8 @@ function VN.BuildCore()
         end
     end
 
-    -- the channel of (hour, slot)
-    local function channelFor(hour, s) return Net.DailyChannel(VN.TAG, VN.SALT + (s or 0), hour) end
+    -- the channel of (hour, slot), of our half unless k says which (half 0 = the names from before the halves)
+    local function channelFor(hour, s, k) return Net.DailyChannel(VN.TAG, VN.SALT + (s or 0) + (k or C.shard) * VN.SHARD_SALT, hour) end
     C.ChannelFor = channelFor
     local hour = hourNow()
     -- the backup of this hour we were on (a /reload); attached dbs may load later, so re-checked in Start
@@ -378,13 +442,16 @@ function VN.BuildCore()
     end
 
     -- channels to leave: the other slots of this hour and every slot of the last
+    -- (both halves: a client that was on half 0 before the halves came, a /reload onto the new version, leaves it)
     function C:OldChannels()
         local out = {}
-        for s = 0, VN.MAX_SLOT do
-            local a = channelFor(self.hour, s); if a ~= self.channel then out[#out + 1] = a end
-            -- the last day's, not only the last hour's: a channel kept from earlier (a refused entry, a reload in the
-            -- middle) stayed for good and used up a channel slot (2026-12-22)
-            for back = 1, VN.OLD_HOURS do out[#out + 1] = (channelFor(self.hour - back, s)) end
+        for k = 0, VN.SHARDS - 1 do
+            for s = 0, VN.MAX_SLOT do
+                local a = channelFor(self.hour, s, k); if a ~= self.channel then out[#out + 1] = a end
+                -- the last day's, not only the last hour's: a channel kept from earlier (a refused entry, a reload in the
+                -- middle) stayed for good and used up a channel slot (2026-12-22)
+                for back = 1, VN.OLD_HOURS do out[#out + 1] = (channelFor(self.hour - back, s, k)) end
+            end
         end
         for _, o in ipairs(Net.OldDailyChannels(VN.TAG, VN.SALT, self.hour)) do out[#out + 1] = o end
         return out
@@ -392,8 +459,10 @@ function VN.BuildCore()
     function C:Ours(name)
         if type(name) ~= "string" or secret(name) then return false end
         name = name:lower()
-        for s = 0, VN.MAX_SLOT do
-            if name == channelFor(self.hour, s):lower() or name == channelFor(self.hour - 1, s):lower() then return true end
+        for k = 0, VN.SHARDS - 1 do
+            for s = 0, VN.MAX_SLOT do
+                if name == channelFor(self.hour, s, k):lower() or name == channelFor(self.hour - 1, s, k):lower() then return true end
+            end
         end
         return false
     end
@@ -528,7 +597,7 @@ function VN.BuildCore()
         if name == self.channel then return end
         self.channel, self.pw, self.hour, self.slot = name, pw, h, s
         self.owner, self.ownerSure, self.pinged = nil, nil, {}
-        self.state.slot = s > 0 and { hour = h, slot = s } or nil
+        self.state.slot = s > 0 and { hour = h, slot = s, k = self.shard } or nil   -- (k: which half; older saves = half 0)
         self.main:SetChannel(name)
         -- join once the queued "we moved" whispers are out (receivers check we were a member)
         C_Timer.After(2 + #self.queue * VN.SEND_EVERY, function()
@@ -565,8 +634,8 @@ function VN.BuildCore()
     -- the hour's channels that refused us (a ban / another password), kept for a /reload this hour
     function C:RefusedHere()
         local r = self.state.refused
-        if type(r) ~= "table" or r.hour ~= self.hour or type(r.slots) ~= "table" then
-            r = { hour = self.hour, slots = {} }
+        if type(r) ~= "table" or r.hour ~= self.hour or type(r.slots) ~= "table" or (tonumber(r.k) or 0) ~= self.shard then
+            r = { hour = self.hour, slots = {}, k = self.shard }
             self.state.refused = r
         end
         return r.slots
@@ -591,13 +660,13 @@ function VN.BuildCore()
         for s = 0, VN.MAX_SLOT do
             if not refused[s] and s ~= self.slot then
                 self.lastResort = self.hour
-                self.state.lastResort = self.hour   -- kept for a /reload this hour (Sol: it walked the backups again)
+                self.state.lastResort, self.state.lastResortK = self.hour, self.shard   -- kept for a /reload this hour (Sol: it walked the backups again)
                 log("FALLBACK", reason, tostring(s))
                 self:SwitchTo(self.hour, s)
                 return
             end
         end
-        if self.lastResort ~= self.hour then self.lastResort, self.state.lastResort = self.hour, self.hour end
+        if self.lastResort ~= self.hour then self.lastResort, self.state.lastResort, self.state.lastResortK = self.hour, self.hour, self.shard end
         if not self.G.stuck then self.G.stuck = true; self.G.stuckAt = time(); log("NO_BACKUP_LEFT", reason) end
     end
 
@@ -615,12 +684,21 @@ function VN.BuildCore()
         if a and a.ch == ch and time() - a.t < VN.ASK_AGAIN then return end   -- (again after a while: a later ban)
         a = { ch = ch, to = {}, inside = {}, t = time() }
         self.askedInside = a
-        local n = 0
+        -- players of our half first (they'd be in it); on half 0 the others too (older versions all sit in half 0).
+        -- Half 0 asks in the old words (older versions answer them); half 1 names its half (older versions don't
+        -- answer, so they can't answer about the wrong channel)
+        local mine, rest = {}, {}
         for _, name in ipairs(self:FreshList()) do
+            if shardOf(name) == self.shard then mine[#mine + 1] = name elseif self.shard == 0 then rest[#rest + 1] = name end
+        end
+        for _, name in ipairs(rest) do mine[#mine + 1] = name end
+        local q = self.shard == 0 and ("Q:%d:%d"):format(self.slot, self.hour) or ("Q:%d:%d:%d"):format(self.slot, self.hour, self.shard)
+        local n = 0
+        for _, name in ipairs(mine) do
             if n >= VN.ASK_INSIDE then break end
             n = n + 1
             a.to[name] = true
-            self:Send(name, ("Q:%d:%d"):format(self.slot, self.hour))
+            self:Send(name, q)
         end
         if n > 0 then log("ASKED_INSIDE", tostring(n), ch) end
     end
@@ -635,7 +713,9 @@ function VN.BuildCore()
         log("INSIDE_SAYS", sender, tostring(count))
     end
     -- Void players are inside, and the retry was refused too: we are kept out (the channel may be full: the game
-    -- only ever said "not allowed", never "banned", 12-22; or an owner / moderator put us out)
+    -- only ever said "not allowed", never "banned", 12-22; or an owner / moderator put us out). 2026-12-23, live: kept
+    -- out 15 s after the whole network moved to a backup (244 members inside), and v9 then stopped for the rest of the
+    -- hour and saved it, so a /reload didn't try either. Now: nothing saved, and Knock tries again every 5 minutes.
     function C:BannedHere()
         local a, ch = self.askedInside, self.channel
         if not (a and a.ch == ch and next(a.inside)) then return false end
@@ -646,14 +726,32 @@ function VN.BuildCore()
             owners[o] = (owners[o] or 0) + 1
             if o ~= "?" and owners[o] >= 2 then owner = o end   -- (shown only when 2 agree; never marked)
         end
-        self.bannedFrom = ch
+        local again = self.bannedFrom == ch
+        self.bannedFrom, self.bannedAt = ch, time()
         self.G.bannedMe = { ch = ch, owner = owner, at = time() }
-        self.state.banned = { ch = ch, hour = self.hour, slot = self.slot }   -- (kept for a /reload this hour)
-        log("KEPT_OUT", owner or "?", ("%d Void player%s inside, %d members"):format(n, n == 1 and "" or "s", a.members or 0))
+        self.state.banned = nil   -- (never kept over a /reload any more: a reload is a fresh try)
+        if not again then
+            log("KEPT_OUT", owner or "?", ("%d Void player%s inside, %d members"):format(n, n == 1 and "" or "s", a.members or 0))
+        end
         self:RefusedHere()[self.slot] = true
         self.retrying, self.retrySoft = nil, nil
         self:Notify()
         return true
+    end
+    -- kept out: knock once more (leave the refused entry, join after 3 s). A full channel lets us in once someone
+    -- leaves; refused again = Guard leaves it at that until the next knock.
+    function C:Knock()
+        local ch = self.channel
+        if self.bannedFrom ~= ch or chatLocked() then return end
+        self.bannedAt = time()
+        if joinedTo(ch) or Net.Blocked(ch) then LeaveChannelByName(ch) end
+        C_Timer.After(3, function()
+            if self.channel ~= ch or self.bannedFrom ~= ch or chatLocked() then return end
+            self.joinedAt = time()
+            JoinTemporaryChannel(ch, self.pw)
+            hideFromChat(ch)
+            C_Timer.After(5, function() if self.channel == ch then self:Guard() end end)
+        end)
     end
 
     function C:Guard()
@@ -837,7 +935,11 @@ function VN.BuildCore()
         -- live 11-17 the owner read it alone, the next player joined a minute later)
         local cands = {}
         for _, name in ipairs(self.main.roster or {}) do cands[#cands + 1] = name end
-        for _, name in ipairs(self:FreshList()) do if self:IsMember(name) then cands[#cands + 1] = name end end
+        -- (seen on OUR channel: never a player of the other half, who can't take a channel it isn't in)
+        for _, name in ipairs(self:FreshList()) do
+            local t = self.seen[name]
+            if t and time() - t < VN.PEER_FRESH then cands[#cands + 1] = name end
+        end
         for _, name in ipairs(cands) do
             if name ~= self.me and self:Fresh(name) and not self:Suspect(name) then   -- never a suspect (soft mark)
                 if C_ChatInfo and C_ChatInfo.SendAddonMessage then
@@ -1058,13 +1160,16 @@ function VN.BuildCore()
             self:OnHostileReport(sender, who, kind, h)
         elseif tag == "Q" then
             -- "are you in channel (slot, hour), and who owns it?" (a Void player the channel refuses: AskInside)
-            local s, h = msg:match("^Q:(%d):(%d+)$")
-            if not (s and h) or not knew then return end
+            -- ("Q:slot:hour" = half 0, as older versions ask; "Q:slot:hour:half" from half 1)
+            local s, h, k = msg:match("^Q:(%d):(%d+)$")
+            if not s then s, h, k = msg:match("^Q:(%d):(%d+):(%d)$") end
+            k = tonumber(k) or 0
+            if not (s and h) or not knew or k >= VN.SHARDS then return end
             local now = time()
             self.answeredQ = self.answeredQ or {}
             if self.answeredQ[sender] and now - self.answeredQ[sender] < 30 then return end
             self.answeredQ[sender] = now
-            local ch = channelFor(tonumber(h), tonumber(s))
+            local ch = channelFor(tonumber(h), tonumber(s), k)
             local inside = joinedTo(ch) and not Net.Blocked(ch)
             local here = inside and ch == self.channel
             local owner = here and self.owner or nil
@@ -1072,7 +1177,163 @@ function VN.BuildCore()
         elseif tag == "q" then
             local s, h, inside, owner, count = msg:match("^q:(%d):(%d+):([01]):([^:]+):(%d+)$")
             if s then self:OnInsideAnswer(sender, s, h, inside, owner, count) end
+        elseif tag == "N" then
+            -- "how many are on half k, and who?" (AskNames). Answered for anyone not marked hostile: a player of the
+            -- other half can't be on our list, and the answer is no more than joining the channel shows
+            local k = tonumber(msg:match("^N:(%d)$"))
+            if not k or k >= VN.SHARDS then return end
+            local now = time()
+            self.answeredN = self.answeredN or {}
+            if self.answeredN[sender] and now - self.answeredN[sender] < 30 then return end
+            self.answeredN[sender] = now
+            self:Send(sender, self:NamesAnswer(k, sender))
+        elseif tag == "n" then
+            local k, count, list = msg:match("^n:(%d):(%d+):(.*)$")
+            if k then self:OnNames(sender, tonumber(k), tonumber(count), list) end
         end
+    end
+
+    -- THE OTHER HALF (VN.SHARDS). We can only read our own half's member list, so now and then we ask one Void player
+    -- we know about the other half: one OF that half answers with its channel's count and some names from its list
+    -- (the box counts them, Pick can send to them, and they count as members when they talk to us); one of our half
+    -- answers with names of that half it has heard from (no count: a count passed along could go stale in a loop).
+    function C:OtherHalf() return (self.shard + 1) % VN.SHARDS end
+    -- the other half's players we can ask: heard from (of that half) or told of
+    function C:OtherContacts()
+        local k, out, used = self:OtherHalf(), {}, {}
+        for _, n in ipairs(self:FreshList()) do if shardOf(n) == k then used[n] = true; out[#out + 1] = n end end
+        for _, n in ipairs(self:VouchedList()) do if not used[n] then out[#out + 1] = n end end
+        return out
+    end
+    function C:AskNames()
+        if VN.SHARDS < 2 then return end
+        self.askedNamesAt = time()
+        local k = self:OtherHalf()
+        local pool = self:OtherContacts()
+        if #pool == 0 then   -- nobody of that half known: ask one of ours who may know some
+            for _, n in ipairs(self:FreshList()) do if shardOf(n) ~= k then pool[#pool + 1] = n end end
+        end
+        if #pool == 0 then return end
+        local to = pool[math.random(#pool)]
+        self.askedNames = self.askedNames or {}
+        self.askedNames[to] = time()
+        self:Send(to, "N:" .. k)
+    end
+    -- Nobody on our half knows the other half (a quiet night, everyone's memory of it gone): an occasional client
+    -- joins the other half's channel for a moment, reads its list and leaves (VN.PEEK_ODDS of our half each 5
+    -- minutes, so a few per half). What it learns reaches the rest through "N" asked of our own half.
+    function C:Peek()
+        if VN.SHARDS < 2 or self.peeking or self.peekLeave or chatLocked() then return end
+        local k = self:OtherHalf()
+        -- the main channel first; a peek that found nobody tries the next slot next time (that half may sit on a
+        -- backup: Codex Astra 12-23)
+        if self.peekHour ~= self.hour then self.peekHour, self.peekSlot = self.hour, 0 end
+        local ch, pw = channelFor(self.hour, self.peekSlot or 0, k)
+        if ch == self.channel or joinedTo(ch) or listed(ch) then return end
+        self.peeking, self.peekFound = ch, nil
+        self.peek = self.peek or Net.New(ch, function()
+            local p = self.peek
+            if not (self.peeking and p.channel == self.peeking) then return end
+            if (p.count or 0) > 1 and #(p.roster or {}) > 0 then
+                -- only a real crowd ends the search: a channel left to its owner and a straggler or two (the half moved
+                -- to a backup, maybe because that owner took it) has the next slot tried next time (Codex Sol 12-23)
+                self.peekFound = p.count - 1 >= VN.PEEK_CROWD
+                -- (the count includes us while we're in it: Codex Astra 12-23)
+                self.otherCount = { n = p.count - 1, at = time() }
+                local now, got = time(), 0
+                for _, n in ipairs(p.roster) do
+                    if got >= VN.PEEK_NAMES then break end
+                    if validName(n) and n ~= self.me and not self:Hostile(n) then self.vouched[n] = now; got = got + 1 end
+                end
+                log("PEEKED", tostring(p.count), tostring(got))
+                self:EndPeek(self.peeking)
+                self:Notify()
+            end
+        end, {})
+        self.peek:SetChannel(ch)
+        JoinTemporaryChannel(ch, pw)
+        hideFromChat(ch)
+        C_Timer.After(4, function() if self.peeking == ch then self.peek:RequestRoster(true) end end)
+        C_Timer.After(20, function() self:EndPeek(ch) end)   -- (no list by then: leave all the same)
+    end
+    function C:EndPeek(ch)
+        if not ch or self.peeking ~= ch then return end
+        self.peeking = nil
+        if not self.peekFound then self.peekSlot = ((self.peekSlot or 0) + 1) % (VN.MAX_SLOT + 1) end
+        self:LeavePeek(ch)
+    end
+    -- leave the channel we peeked into; while chat is locked (a fight) the 15 s check leaves it later (Codex Astra 12-23:
+    -- it stayed joined, a chat slot, until the next hour)
+    function C:LeavePeek(ch)
+        if not ch or ch == self.channel then self.peekLeave = nil return end
+        if not (joinedTo(ch) or listed(ch)) then self.peekLeave = nil return end
+        if chatLocked() then self.peekLeave = ch return end
+        LeaveChannelByName(ch)
+        self.peekLeave = nil
+    end
+    -- the 5-minute check of the other half: no fresh count from it = maybe peek. (Not "no contact": contacts on an
+    -- older version never answer N, and they kept the count from ever coming back: Codex Astra 12-23)
+    function C:CheckOtherHalf()
+        if VN.SHARDS < 2 then return end
+        self:AskNames()
+        if self:OtherCount() > 0 then return end
+        if time() - (self.joinedAt or time()) < 300 or self.bannedFrom == self.channel then return end
+        local mine = math.max(1, tonumber(self.main.count) or 1)
+        if math.random() < math.min(1, VN.PEEK_ODDS / mine) then self:Peek() end
+    end
+    function C:NamesAnswer(k, asker)
+        local names, count = {}, 0
+        if k == self.shard then
+            count = tonumber(self.main.count) or 0
+            for _, n in ipairs(self.main.roster or {}) do names[#names + 1] = n end
+        else
+            for _, n in ipairs(self:OtherContacts()) do names[#names + 1] = n end
+        end
+        local msg, used = ("n:%d:%d:"):format(k, count), 0
+        local first = true
+        while #names > 0 and used < VN.NAMES_MAX do
+            local n = table.remove(names, math.random(#names))
+            if n ~= self.me and n ~= asker and validName(n) and not n:find(",", 1, true) and not self:Hostile(n) then
+                if #msg + #n + 1 > 250 then break end
+                msg = msg .. (first and "" or ",") .. n
+                first, used = false, used + 1
+            end
+        end
+        return msg
+    end
+    function C:OnNames(sender, k, count, list)
+        local asked = self.askedNames and self.askedNames[sender]
+        if not (asked and time() - asked <= 60) or k ~= self:OtherHalf() then return end   -- only answers we asked for
+        self.askedNames[sender] = nil
+        -- a count only from a player OF that half (its own channel's number, fresh)
+        if count and count > 0 and shardOf(sender) == k then self.otherCount = { n = count, at = time() } end
+        local now, got = time(), 0
+        for n in tostring(list or ""):gmatch("[^,]+") do
+            if got >= VN.NAMES_MAX then break end
+            n = Net.Canon(n)
+            -- (from a player of that half: its own list, older versions of any name included; passed on by one of
+            -- ours: only names that belong to that half)
+            if validName(n) and n ~= self.me and (shardOf(sender) == k or shardOf(n) == k) and not self:Hostile(n) then
+                self.vouched[n] = now
+                got = got + 1
+            end
+        end
+        for n, t in pairs(self.vouched) do if now - t >= VN.PEER_FRESH then self.vouched[n] = nil end end
+        self:Notify()
+    end
+    -- the other half's count while it's fresh (else 0)
+    function C:OtherCount()
+        local o = self.otherCount
+        if o and time() - o.at <= VN.OTHER_FRESH then return o.n end
+        return 0
+    end
+    -- other-half players we were told of lately (Pick can send to them)
+    function C:VouchedList()
+        local out, now = {}, time()
+        for n, t in pairs(self.vouched) do
+            if now - t < VN.PEER_FRESH and not self:Hostile(n) and self.main:Reachable(n) then out[#out + 1] = n end
+        end
+        return out
     end
 
     -- counts and state for a /net command (never names a hostile player)
@@ -1080,15 +1341,18 @@ function VN.BuildCore()
         local lines = {}
         local hostile = 0
         for n in pairs(self.state.hostile) do if self:Hostile(n) then hostile = hostile + 1 end end
-        lines[#lines + 1] = ("VoidNet: %s%s, owner %s; %d Void player%s heard in the last hour; %d hostile marked (24 h)."):format(
+        lines[#lines + 1] = ("VoidNet: half %d of %d, %s%s, owner %s; %d Void player%s heard in the last hour; %d hostile marked (24 h)."):format(
+            self.shard + 1, VN.SHARDS,
             self.slot > 0 and "backup " or "main channel", self.slot > 0 and tostring(self.slot) or "",
             self.owner and (self.owner == self.me and "you" or (self:Fresh(self.owner) and "a Void player" or "not heard from yet")) or "not seen yet",
             #self:FreshList(), #self:FreshList() == 1 and "" or "s", hostile)
         if self.G.stuck then lines[#lines + 1] = "VoidNet: every backup of this hour was taken; still sharing with players heard from." end
         local b = self.G.bannedMe
-        if b and b.ch == self.channel then lines[#lines + 1] = "VoidNet: this hour's channel keeps you out (it may be full, or you were banned); still sharing with players heard from, and the next hour's channel is a new try." end
+        if b and b.ch == self.channel then lines[#lines + 1] = "VoidNet: the game won't let you into this hour's channel (it says \"not allowed\"; it may be full). Still sharing with players heard from; trying again every 5 minutes." end
+        local oc = self:OtherCount()
+        if oc > 0 then lines[#lines + 1] = ("VoidNet: %d on the other half's channel (told %d min ago)."):format(oc, math.floor((time() - self.otherCount.at) / 60)) end
         local why = Net.BlockReason(self.channel)
-        if why then lines[#lines + 1] = why end
+        if why and not (b and b.ch == self.channel) then lines[#lines + 1] = why end   -- (said just above)
         return lines
     end
 
@@ -1120,7 +1384,11 @@ function VN.BuildCore()
         if e == "CHAT_MSG_CHANNEL_NOTICE_USER" then
             -- arg1 = what, arg2 = the player it names, arg5 = the second one ("x banned y"), arg9 = the channel
             if secret(a1) or secret(a2) or secret(a5) or secret(a9) or type(a1) ~= "string" or not C:Ours(a9) then return end
-            log(a1, type(a2) == "string" and a2 or nil, type(a5) == "string" and a5 ~= "" and a5 or nil)
+            -- (not the "invalid name" each knock on a channel that keeps us out leaves behind: 50 lines are kept)
+            local knocking = C.bannedFrom and type(a9) == "string" and a9:lower() == C.bannedFrom:lower()
+            if not (knocking and a1 == "INVALID_NAME") then
+                log(a1, type(a2) == "string" and a2 or nil, type(a5) == "string" and a5 ~= "" and a5 or nil)
+            end
             if type(a9) == "string" and a9:lower() == C.channel:lower() then
                 if a1 == "OWNER_CHANGED" then
                     local full = Net.Canon(a2)
@@ -1146,7 +1414,9 @@ function VN.BuildCore()
             if a1 == "NOT_ALLOWED_IN_CHANNEL" or a1 == "WRONG_PASSWORD" or a1 == "BANNED" then
                 -- which refusal it was, in the saved log (2026-12-08: only another addon's log could tell)
                 local nm = type(a9) == "string" and a9 ~= "" and a9 or (type(a4) == "string" and not secret(a4) and a4:match("^%d+%.%s*(.+)$"))
-                if C:Ours(nm) then
+                -- (each knock on a channel that keeps us out is refused again: logged once, as KEPT_OUT)
+                local knocking = C.bannedFrom and type(nm) == "string" and nm:lower() == C.bannedFrom:lower()
+                if C:Ours(nm) and not knocking then
                     -- the channel's last member count we read (a full channel may be why: 12-22, the game never said
                     -- "banned", only "not allowed")
                     local on, off = channelCounts()
@@ -1183,17 +1453,15 @@ function VN.BuildCore()
         C_Timer.After(9, function()
             -- the hour's saved backup (after a /reload), read now: every Void addon's saved copy has merged by
             -- then (Sol release review: at the first addon's start a newer copy could still be on its way)
+            -- only our half's (a save from before the halves is half 0's: a half-1 player updating mid-hour would
+            -- otherwise sit alone on half 1's backup: Codex Astra 12-23)
             local k = self.state.slot
-            local s0 = type(k) == "table" and tonumber(k.hour) == self.hour and tonumber(k.slot) or 0
+            local s0 = type(k) == "table" and tonumber(k.hour) == self.hour and (tonumber(k.k) or 0) == self.shard and tonumber(k.slot) or 0
             if s0 ~= math.floor(s0) or s0 < 0 or s0 > VN.MAX_SLOT then s0 = 0 end
             -- fell back this hour (FALLBACK): stay on the channel we fell back to (its slot is the saved one)
-            if tonumber(self.state.lastResort) == self.hour then self.lastResort = self.hour end
-            -- banned from this hour's channel before a /reload: still out, no knocking (Codex 12-22)
-            local b = self.state.banned
-            if type(b) == "table" and tonumber(b.hour) == self.hour and b.ch == channelFor(self.hour, tonumber(b.slot) or 0) then
-                self.bannedFrom = b.ch
-                self.G.bannedMe = { ch = b.ch, at = time() }
-            end
+            if tonumber(self.state.lastResort) == self.hour and (tonumber(self.state.lastResortK) or 0) == self.shard then self.lastResort = self.hour end
+            -- (v9 saved "kept out" for a /reload and the reload never tried; a reload is a fresh try now: 12-23)
+            self.state.banned = nil
             if s0 > 0 and self.slot == 0 and hourNow() == self.hour then
                 self.slot = s0
                 self.channel, self.pw = channelFor(self.hour, s0)
@@ -1201,11 +1469,30 @@ function VN.BuildCore()
             end
             self:Join()
             C_Timer.After(3, function() self.main:RequestRoster(true) end)
+            -- the other half: its count and some names, once we've heard from a few Void players
+            C_Timer.After(60, function() self:AskNames() end)
         end)
         -- on the hour (server time) everyone moves to the new hour's main channel together; every 15 s
         C_Timer.NewTicker(15, function()
             local h = hourNow()
-            if h ~= self.hour then self.G.stuck, self.G.stuckAt = nil, nil; self:SwitchTo(h, 0); return end
+            if h ~= self.hour then
+                self.G.stuck, self.G.stuckAt = nil, nil
+                self.bannedFrom, self.G.bannedMe = nil, nil   -- (a new channel: a new try)
+                self:SwitchTo(h, 0)
+                C_Timer.After(90 + math.random() * 60, function() self:AskNames() end)
+                return
+            end
+            -- kept out of our channel (full, most likely): knock again every 5 minutes
+            if self.bannedFrom == self.channel and time() - (self.bannedAt or 0) >= VN.KNOCK_EVERY and not chatLocked() then
+                self:Knock()
+            end
+            if self.peekLeave and not chatLocked() then self:LeavePeek(self.peekLeave) end   -- (a peek a fight held)
+            -- nothing known of the other half yet: ask our half for names every minute (not every 5), so what one
+            -- client learns spreads quickly
+            if VN.SHARDS > 1 and self.askedNamesAt and time() - self.askedNamesAt >= VN.ASK_COLD
+                and self:OtherCount() == 0 and #self:OtherContacts() == 0 then
+                self:AskNames()
+            end
             -- every backup refused: try the last one again every 5 minutes instead of waiting for the hour (or a
             -- /reload: 2026-12-07); a real ban just refuses again
             -- (only while the channel really refuses us: a hostile or quiet owner is no reason to leave and rejoin, Sol)
@@ -1218,7 +1505,7 @@ function VN.BuildCore()
                 self:RetryJoin()
             end
         end)
-        C_Timer.NewTicker(300, function() self.main:RequestRoster(false); self:Prune() end)
+        C_Timer.NewTicker(300, function() self.main:RequestRoster(false); self:Prune(); self:CheckOtherHalf() end)
         -- the owner re-reads members every minute: it must know who can take the channel when it logs out
         C_Timer.NewTicker(60, function()
             if self.owner ~= self.me then return end
@@ -1251,7 +1538,7 @@ function VN.New(spec)
     local Net = ns.WhisperNet
     local core = VN.Core()
     local o = setmetatable({ prefix = spec.prefix, spec = spec, heard = {}, sharedSeen = {}, sharedReads = {},
-                             core = core }, Obj)
+                             core = core, halves = true }, Obj)   -- (halves: this copy counts and picks both halves itself)
     o.db = type(spec.db) == "table" and spec.db or {}
     o.db.vnet = type(o.db.vnet) == "table" and o.db.vnet or {}
     local today = Net.Day()
@@ -1375,6 +1662,8 @@ function Obj:Pick(k)
     for _, n in ipairs(self:Merge()) do consider(n) end
     -- sharing without the channel: Void players heard in the last hour can still be sent to
     for _, n in ipairs(self.core:FreshList()) do consider(n) end
+    -- the other half's players we were told of (we can't read that list): sharing crosses over
+    for _, n in ipairs(self.core:VouchedList()) do consider(n) end
     -- heard lately but outside the window read this time: still online, still a user
     for n, t in pairs(self.heard) do
         if now - t <= VN.HEARD_LIVE then consider(n) else self.heard[n] = nil end
@@ -1438,7 +1727,8 @@ function Obj:Void()
     if core.main.count then
         known = true
         add(core.main.roster)
-        floor = math.max(floor, core.main:Others() or 0)
+        -- (+ the other half's channel, as one of its members told us: a list we can't read)
+        floor = math.max(floor, (core.main:Others() or 0) + core:OtherCount())
     end
     for _, f in ipairs(core.facades) do
         local l = f.legacy
