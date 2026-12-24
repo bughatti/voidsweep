@@ -37,12 +37,23 @@ end
 
 -- One name per player, as the game gives it in Forever ("First Surname").
 function Net.Canon(name)
-    if type(name) ~= "string" or name == "" then return nil end
+    if type(name) ~= "string" or (issecretvalue and issecretvalue(name)) or name == "" then return nil end   -- (secret first: Codex Sol 12-24)
     return name
 end
 
+-- Our own name as other players see it. WoW Forever has regional unique names: UnitName("player") gives the first name
+-- AND the surname (Blizzard_FrameXMLUtil/Camelot/NameUtil.lua: NameUtil.IsPlayerMe), and everyone else's name reaches us
+-- as "First Surname". GetUnitName("player") alone gave "Vede" while lists and whispers name us "Vede Tinkerline", so
+-- we never knew ourselves in a member list or as an owner (found 12-24: the founders weren't recognised).
 function Net.Me()
-    return Net.Canon(GetUnitName and GetUnitName("player") or UnitName("player"))
+    local n, s
+    if UnitName then n, s = UnitName("player") end   -- (not "UnitName and UnitName(...)": an "and" keeps one value, the surname was lost)
+    if type(n) == "string" and type(s) == "string" and not (issecretvalue and (issecretvalue(n) or issecretvalue(s))) and s ~= ""
+        and RegionalUniqueNamesEnabled and RegionalUniqueNamesEnabled() then
+        local c = Constants and Constants.CharacterNameSeparatorConsts
+        return Net.Canon(n .. ((c and c.CHARACTERNAME_SURNAME_SEPARATOR) or " ") .. s)
+    end
+    return Net.Canon(GetUnitName and GetUnitName("player") or n)
 end
 
 ----------------------------------------------------------------------

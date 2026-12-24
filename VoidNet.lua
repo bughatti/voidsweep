@@ -53,7 +53,9 @@ if (select(2, ...) or {}).netOff then return end   -- VoidMap Dungeon/Gate.lua: 
 local _, ns = ...
 local VN = {}
 ns.VoidNet = VN
-local VERSION = 10   -- 10 (2026-12-23): the network in TWO halves (a channel each, picked by name), each half
+local VERSION = 11   -- 11 (2026-12-23): a RANDOM channel each hour, picked and owned by a trusted leader (founders
+-- for now), told by whisper (S / s); a 30-day record of confirmed contributions per player (VN.TRUST_*);
+-- 10 (2026-12-23): the network in TWO halves (a channel each, picked by name), each half
 -- told the other's count and some names (N / n); kept out of a channel = knock again every 5 minutes, nothing saved
 -- over a /reload; 9 (2026-12-22): kept out of our channel (full, or banned) is found by asking Void players inside (Q / q) + a refused retry: no more knocking that hour (nobody marked from it); refusals log the member count; 8 (2026-12-22): every old per-addon channel goes now (VN.LEGACY_END); refusals log the channel counts; leave our channels of the last 24 hours, refused (disabled) entries too: they piled up to 17 of 20 slots and every join failed; 7 (2026-12-16): hide "You aren't in a party." while nobody else is in the group (DBM after a layer hop); 6 (2026-12-14): an owner whose ping bounced (logged off) is no reason to move, whispers of the last 30 s kept over a /reload (their bounce stays hidden); 5 (2026-12-14): no channel leave / join while chat is locked (a fight blocked the retry's leave); 4 (2026-12-11): a retry that got back in reads the list at once (the box said "rejoining..." for up to 5 min); 3 (2026-12-08): "not allowed" = try the same channel again before moving on
 
@@ -108,6 +110,38 @@ VN.PEEK_ODDS    = 3                  -- nobody knows the other half: about this 
 VN.PEEK_NAMES   = 40                 -- names kept from a peek
 VN.PEEK_CROWD   = 3                  -- a peek that saw fewer than this tries the next slot next time
 VN.ASK_COLD     = 60                 -- no contact with the other half: ask our half for names this often (s)
+-- RANDOM HOURLY CHANNELS (VERSION 11, 2026-12-23). The user: "randomize every hour what the next channel ... is going
+-- to be ... there's no way anybody can guess that ... only known players are trusted to be managers to maintain for
+-- that hour" + "a trusted manager has to have been using it for a month" + "they have to have CONTRIBUTED, not just
+-- be a part of" (and a contribution counts only once another player confirmed it, the swarm's rule). Live 12-23: our
+-- formula channels (anyone can work them out from the public code) were owned by non-Void players at the hour and
+-- turned Vede away. Now a leader picks a RANDOM channel (name + password) for each hour, joins it first (so a trusted
+-- player owns it: nobody can ban there), and tells the network by whisper (S); a player who missed it asks (s). With
+-- no leader online the formula channel (VN.TAG + code) is used as before, also as the lobby for asking.
+-- Leaders in this first version: the founders only (the user's characters). Every client keeps the 30-day record of
+-- confirmed contributions from now on (VN.TRUST_*); it decides whose relays count at once and who may be handed the
+-- channel, and once real records exist it can let regular players lead too.
+VN.FOUNDERS = {
+    ["Vede Tinkerline"] = true, ["Amorae Tinkerline"] = true, ["Mirathel Tinkerline"] = true, ["Murrath Tinkerline"] = true,
+    ["Vedi Tinkerline"] = true, ["Vediathon Tinkerline"] = true, ["Twelve Seventeight"] = true, ["Tinkerline Bankalt"] = true,
+    ["Vede Datasets"] = true, ["Death Bobb"] = true, ["Felecia Tinkerline"] = true, ["Shammy Tinkerline"] = true,
+    ["Stratosphere Tinkerline"] = true, ["Warden Chai"] = true,
+}
+VN.TRUST_DAYS   = 30                 -- trusted: the first confirmed contribution at least this many days ago ...
+VN.TRUST_MIN    = 8                  -- ... and confirmed contributions on at least this many different days
+VN.TRUST_KEEP   = 60                 -- a name with no confirmed contribution for this many days is forgotten
+VN.ANNOUNCE_AT  = 3300               -- seconds into the hour: the leader picks the next hour's channel (:55)
+VN.SPREAD_FIRST = 12                 -- players the leader tells itself
+VN.SPREAD_RELAY = 6                  -- players each one who took it on passes it to
+VN.SECRET_VOTES = 3                  -- players we don't trust who must name the same channel before we follow
+VN.SECRET_WAIT  = 300                -- a follower whose random channel fails waits this long for a new one, then the lobby
+VN.ASK_SECRET   = 300                -- in the lobby: ask for this hour's channel this often (s)
+-- the go-live day (UTC days, as Net.Day; 20810 = 2026-12-23): until then a leader picks nothing, so nobody leaves the
+-- players still on older versions (they ignore S); the record of contributions and the answers run from now. A test
+-- client can start early: _G.VoidNetSecretTest = true (VoidDev, the user's test characters only).
+VN.SECRET_FROM  = 20818   -- 2026-12-31
+local SECRET_CODE = "bcdfghjkmnpqrstvwxz23456789"
+local SECRET_NAME = "^Vn" .. ("[bcdfghjkmnpqrstvwxz2-9]"):rep(6) .. "$"
 
 local function secret(v) return issecretvalue and issecretvalue(v) or false end
 local function hourNow()
@@ -193,6 +227,8 @@ function VN.BuildCore()
     -- saved state (one table, put in every attached addon's saved data; the newest one found is kept)
     C.state = { stamp = 0, peers = {}, hostile = {}, log = {} }
     C.me = Net.Me()
+    -- (C:RefreshMe() reads it again at Start and every 15 s and moves to the right half if it changed: a safety net; the
+    -- 12-24 "first name only" bug was the name code dropping the surname, see WhisperNet Net.Me)
     C.shard = shardOf(C.me)   -- our half of the network (see VN.SHARDS)
     C.vouched = {}            -- [name] = time(): told by a Void player that it's on the other half's channel (N / n)
     C.otherCount = nil        -- { n, at }: the other half's channel count, as one of its members told us
@@ -220,6 +256,14 @@ function VN.BuildCore()
         for n, w in pairs(self.witness) do
             for s, t in pairs(w) do if now - t > 3600 then w[s] = nil end end
             if not next(w) then self.witness[n] = nil end
+        end
+        -- random channels: a day; the trust record: VN.TRUST_KEEP days after the last confirmed contribution
+        for n, t in pairs(type(self.state.secretSeen) == "table" and self.state.secretSeen or {}) do
+            if type(t) ~= "number" or now - t > 86400 then self.state.secretSeen[n] = nil end
+        end
+        local today = Net.Day()
+        for n, r in pairs(type(self.state.trust) == "table" and self.state.trust or {}) do
+            if type(r) ~= "table" or today - (tonumber(r.l) or 0) > VN.TRUST_KEEP then self.state.trust[n] = nil end
         end
         self.state.stamp = now
     end
@@ -336,6 +380,26 @@ function VN.BuildCore()
                         or why == "refused us right after gaining power" then h.soft = true end
                 end
                 if saved.helpPopup then st.helpPopup = true end
+                -- the trust record (first day: the earliest; days and last day: the most), our own, random channels seen
+                local function mergeRec(a, b)
+                    if type(b) ~= "table" then return a end
+                    if type(a) ~= "table" then return { f = b.f, d = b.d, l = b.l } end
+                    a.f = math.min(tonumber(a.f) or math.huge, tonumber(b.f) or math.huge)
+                    a.d = math.max(tonumber(a.d) or 0, tonumber(b.d) or 0)
+                    a.l = math.max(tonumber(a.l) or 0, tonumber(b.l) or 0)
+                    return a
+                end
+                if type(saved.trust) == "table" then
+                    st.trust = type(st.trust) == "table" and st.trust or {}
+                    for n, r in pairs(saved.trust) do if type(n) == "string" then st.trust[n] = mergeRec(st.trust[n], r) end end
+                end
+                st.mine = mergeRec(st.mine, saved.mine)
+                if type(saved.secretSeen) == "table" then
+                    st.secretSeen = type(st.secretSeen) == "table" and st.secretSeen or {}
+                    for n, t in pairs(saved.secretSeen) do
+                        if type(n) == "string" and type(t) == "number" and t > (st.secretSeen[n] or 0) then st.secretSeen[n] = t end
+                    end
+                end
                 -- whispered in the last 30 s before a /reload: their "No player named" answer can come back after it,
                 -- when nothing remembered the whisper, and showed in chat (2026-12-14, live, 5 s after a /reload)
                 for n, t in pairs(type(saved.recentWhispers) == "table" and saved.recentWhispers or {}) do
@@ -354,6 +418,8 @@ function VN.BuildCore()
                     st.lastResort, st.lastResortK = tonumber(saved.lastResort), tonumber(saved.lastResortK)
                     st.refused = type(saved.refused) == "table" and saved.refused or nil
                     st.banned = type(saved.banned) == "table" and saved.banned or nil   -- (the hour's ban on us: Codex 12-22)
+                    st.secret = type(saved.secret) == "table" and saved.secret or nil   -- (the hour's random channel, for a /reload)
+                    st.mineSkipUntil = tonumber(saved.mineSkipUntil)
                 end
             end
             self.dbs[#self.dbs + 1] = db
@@ -454,10 +520,25 @@ function VN.BuildCore()
             end
         end
         for _, o in ipairs(Net.OldDailyChannels(VN.TAG, VN.SALT, self.hour)) do out[#out + 1] = o end
+        -- random channels of the last day (not the one we're on, nor the next hour's we picked and sit in already)
+        local nxt = self.secrets and self.secrets[self.hour + 1]
+        for n in pairs(type(self.state.secretSeen) == "table" and self.state.secretSeen or {}) do
+            if n ~= self.channel and not (nxt and nxt.name == n) then out[#out + 1] = n end
+        end
+        -- (a leader keeps the lobby it sits in as a beacon: Beacon)
+        if self.lobbyName and self.secretOn and self:Leads() then
+            local keep = {}
+            for _, n in ipairs(out) do if n ~= self.lobbyName then keep[#keep + 1] = n end end
+            out = keep
+        end
         return out
     end
     function C:Ours(name)
         if type(name) ~= "string" or secret(name) then return false end
+        -- (a random channel we were told of)
+        for n in pairs(type(self.state.secretSeen) == "table" and self.state.secretSeen or {}) do
+            if n:lower() == name:lower() then return true end
+        end
         name = name:lower()
         for k = 0, VN.SHARDS - 1 do
             for s = 0, VN.MAX_SLOT do
@@ -595,9 +676,14 @@ function VN.BuildCore()
     function C:SwitchTo(h, s)
         local name, pw = channelFor(h, s)
         if name == self.channel then return end
+        self.secretOn, self.state.secret = nil, nil   -- (the formula channels: no leader, or the lobby)
+        self.state.slot = s > 0 and { hour = h, slot = s, k = self.shard } or nil   -- (k: which half; older saves = half 0)
+        self:DoSwitch(name, pw, h, s)
+    end
+    function C:DoSwitch(name, pw, h, s)
+        if name == self.channel then return end
         self.channel, self.pw, self.hour, self.slot = name, pw, h, s
         self.owner, self.ownerSure, self.pinged = nil, nil, {}
-        self.state.slot = s > 0 and { hour = h, slot = s, k = self.shard } or nil   -- (k: which half; older saves = half 0)
         self.main:SetChannel(name)
         -- join once the queued "we moved" whispers are out (receivers check we were a member)
         C_Timer.After(2 + #self.queue * VN.SEND_EVERY, function()
@@ -642,6 +728,16 @@ function VN.BuildCore()
     end
 
     function C:Move(reason)
+        -- on a random channel there are no backups to walk: a leader picks a new channel for the hour; anyone else
+        -- waits for it (VN.SECRET_WAIT), then goes to the lobby (the 15 s check)
+        if self.secretOn and self.secretOn.hour == self.hour then
+            if self:SecretLive() and self:Leads() and self:Bump(reason) then return end
+            if not self.G.secretWait then
+                self.G.secretWait, self.G.secretWaitAt = true, time()
+                log("SECRET_WAIT", reason)
+            end
+            return
+        end
         local refused = self:RefusedHere()
         if reason == "refused" then refused[self.slot] = true end
         if self.lastResort ~= self.hour and self.slot < VN.MAX_SLOT then
@@ -756,6 +852,13 @@ function VN.BuildCore()
 
     function C:Guard()
         if not self.channel then return end
+        -- a channel on trial (OnSecret): its owner decides
+        if self.trial and self.secretOn == self.trial and self.owner then
+            -- (we own it ourselves = it was empty and we made it: nobody stood behind the claim. A founder trusts itself,
+            -- so an untrusted name for an empty channel passed as checked and was spread: Codex Sol 12-24)
+            if self.owner == self.me then return self:EndTrial(false, "nobody was in it")
+            elseif self:Trusted(self.owner) then self:EndTrial(true) else return self:EndTrial(false, "its owner isn't trusted") end
+        end
         if self.retrying == self.channel then return end   -- a retry of this channel is under way
         if self.bannedFrom == self.channel then
             -- put out by its owner: no more knocking this hour; in after all (a join that went through, an unban): over
@@ -773,7 +876,7 @@ function VN.BuildCore()
             local hard = Net.Refused(self.channel)   -- banned / another password (the game said so)
             -- only the plain "not allowed" (a password change or the game's own BANNED notice: the backups, as before;
             -- members inside would truthfully say "inside" after a password change: Codex 12-22)
-            if not hard then
+            if not hard and not self.secretOn then   -- (a random channel: no inside check, its leader replaces it)
                 if self:BannedHere() then return end   -- Void players inside and our retry refused too: stop knocking
                 self:AskInside()   -- are Void players inside it? (answers are noted; a refused retry then decides)
             end
@@ -940,7 +1043,11 @@ function VN.BuildCore()
             local t = self.seen[name]
             if t and time() - t < VN.PEER_FRESH then cands[#cands + 1] = name end
         end
-        for _, name in ipairs(cands) do
+        -- trusted players first (the random channel: VN.FOUNDERS / VN.TRUST_*), then any Void player heard from
+        local trusted = {}
+        for _, name in ipairs(cands) do if self:Trusted(name) then trusted[#trusted + 1] = name end end
+        for _, name in ipairs(cands) do trusted[#trusted + 1] = name end
+        for _, name in ipairs(trusted) do
             if name ~= self.me and self:Fresh(name) and not self:Suspect(name) then   -- never a suspect (soft mark)
                 if C_ChatInfo and C_ChatInfo.SendAddonMessage then
                     pcall(C_ChatInfo.SendAddonMessage, VN.PREFIX, ("W:%d:%d"):format(self.slot, self.hour), "WHISPER", name)
@@ -950,6 +1057,413 @@ function VN.BuildCore()
                 return name
             end
         end
+    end
+
+    ------------------------------------------------------------------
+    -- TRUST: confirmed contributions per player (VN.TRUST_*). state.trust[name] = { f = first day, d = days, l = last
+    -- day } (UTC days, Net.Day); state.mine = the same for our own data sent (whether we may lead). This PC only.
+    ------------------------------------------------------------------
+    -- a value this player sent us was confirmed by another player (or by us): one day counted at most once
+    function C:Contributed(name)
+        name = Net.Canon(name)
+        if not validName(name) or name == self.me or self:Hostile(name) then return end
+        local t = self.state.trust
+        if type(t) ~= "table" then t = {}; self.state.trust = t end
+        local today = Net.Day()
+        local r = t[name] or { f = today, d = 0 }
+        t[name] = r
+        if r.l ~= today then r.d, r.l = (r.d or 0) + 1, today end
+    end
+    -- we shared data of our own today (our own record: may we lead?)
+    function C:SharedData()
+        local today = Net.Day()
+        local r = self.state.mine
+        if type(r) ~= "table" then r = { f = today, d = 0 }; self.state.mine = r end
+        if r.l ~= today then r.d, r.l = (r.d or 0) + 1, today end
+    end
+    local function qualifies(r, today)
+        return type(r) == "table" and today - (tonumber(r.f) or today) >= VN.TRUST_DAYS and (tonumber(r.d) or 0) >= VN.TRUST_MIN
+    end
+    function C:Trusted(name)
+        if not validName(name) or self:Hostile(name) then return false end
+        if VN.FOUNDERS[name] then return true end
+        local t = self.state.trust
+        return qualifies(type(t) == "table" and t[name], Net.Day())
+    end
+    -- may WE pick a channel? a founder, or our own record qualifies (whether others agree shows: see Echoed)
+    function C:Leads()
+        if self:Hostile(self.me) then return false end
+        if VN.FOUNDERS[self.me] then return true end
+        if (tonumber(self.state.mineSkipUntil) or 0) > time() then return false end   -- (our last pick wasn't followed)
+        return qualifies(self.state.mine, Net.Day())
+    end
+    function C:SecretLive() return Net.Day() >= VN.SECRET_FROM or rawget(_G, "VoidNetSecretTest") == true end
+    -- we lead now: nobody we trust owns our channel (or we do); random channels are live
+    function C:LeaderNow()
+        if not (self:SecretLive() and self:Leads()) then return false end
+        local o = self.owner
+        return o == nil or o == self.me or not self:Trusted(o)
+    end
+    -- a player we may tell / answer: trusted, with a confirmed contribution, or a Void player heard from lately
+    function C:Known(name)
+        if not validName(name) or self:Hostile(name) then return false end
+        if self:Trusted(name) or self:Fresh(name) then return true end
+        local t = self.state.trust
+        return type(t) == "table" and t[name] ~= nil
+    end
+
+    ------------------------------------------------------------------
+    -- RANDOM CHANNELS: one per hour per half, { hour, gen, name, pw, by }. A newer generation (a leader replaced a
+    -- channel that went wrong) beats an older one; within a generation the lower name wins, so two leaders picking at
+    -- once still end on the same channel everywhere.
+    ------------------------------------------------------------------
+    C.secrets, C.secretVotes = {}, {}
+    local function code(n)
+        local t = {}
+        for i = 1, n do local k = math.random(#SECRET_CODE); t[i] = SECRET_CODE:sub(k, k) end
+        return table.concat(t)
+    end
+    -- is a better than b? A "strong" pick (our own, from a trusted player, or its owner checked) beats one only untrusted
+    -- players vouched for, whatever the generation (griefer catalog #8/#9, 12-24: three alts sending a made-up channel at
+    -- generation 99 would have pulled a whole half off the leader's pick onto a channel they own)
+    local function better(a, b)
+        if not b then return true end
+        if (a.strong and true or false) ~= (b.strong and true or false) then return a.strong and true or false end
+        if a.gen ~= b.gen then return a.gen > b.gen end
+        return a.name < b.name
+    end
+    function C:RememberSecret(name)
+        local s = self.state.secretSeen
+        if type(s) ~= "table" then s = {}; self.state.secretSeen = s end
+        s[name] = time()
+    end
+    function C:SecretMsg(rec) return ("S:%d:%d:%d:%s:%s"):format(rec.hour, self.shard, rec.gen, rec.name, rec.pw) end
+    -- tell n players: our channel's members and Void players of our half we know, trusted ones first; never twice.
+    -- everyone = the leader's own pick: every member of our channel (in the first month only founders are trusted,
+    -- and a relay from a player not trusted needs VN.SECRET_VOTES agreeing, so the leader tells everyone itself;
+    -- vnet-hour-sim 12-23: with 12 + relays, 114 of 119 never heard). Strangers can hear the name: they can't own it.
+    function C:Spread(rec, n, everyone)
+        if rec.trial then return end   -- (never one still on trial: Codex Astra)
+        local trusted, rest, seen = {}, {}, {}
+        local members = {}
+        if everyone then for _, name in ipairs(self.main.roster or {}) do members[name] = true end end
+        local function add(name)
+            if not validName(name) or name == self.me or seen[name] or rec.told[name] or self:Hostile(name)
+                or not self.main:Reachable(name) or not (members[name] or self:Known(name)) then return end
+            seen[name] = true
+            if self:Trusted(name) then trusted[#trusted + 1] = name else rest[#rest + 1] = name end
+        end
+        for _, name in ipairs(self.main.roster or {}) do add(name) end
+        for _, name in ipairs(self:FreshList()) do if shardOf(name) == self.shard then add(name) end end
+        -- a leader also tells every founder of our half itself (few; one offline just doesn't get it): two leaders who
+        -- picked apart hear each other and end on the same channel (vnet-hour-sim 12-23: three founders, three channels)
+        if everyone then
+            for name in pairs(VN.FOUNDERS) do
+                if shardOf(name) == self.shard and validName(name) and name ~= self.me and not seen[name] and not rec.told[name] then
+                    seen[name] = true
+                    trusted[#trusted + 1] = name
+                end
+            end
+        end
+        local msg, sent = self:SecretMsg(rec), 0
+        local function take(list)
+            while sent < n and #list > 0 do
+                local name = table.remove(list, math.random(#list))
+                rec.told[name] = true
+                sent = sent + 1
+                self:Send(name, msg)
+            end
+        end
+        take(trusted)
+        take(rest)
+    end
+    -- follow rec if it beats what we follow for its hour; true when it changed
+    function C:AcceptSecret(rec, why)
+        if not better(rec, self.secrets[rec.hour]) then return false end
+        rec.told = rec.told or {}
+        self.secrets[rec.hour] = rec
+        self:RememberSecret(rec.name)
+        log("SECRET", rec.by or "?", ("%s gen %d %s"):format(rec.hour == self.hour and "this hour" or "next hour", rec.gen, why or ""))
+        if rec.hour == self.hour and self.channel ~= rec.name then
+            self:SwitchToSecret(rec)
+        elseif rec.hour == self.hour + 1 and rec.by == self.me and not chatLocked() and not joinedTo(rec.name) then
+            -- our own pick for the next hour: in it at once, so we own it before anyone else hears of it
+            self.joinedAt = time()
+            JoinTemporaryChannel(rec.name, rec.pw)
+            hideFromChat(rec.name)
+        end
+        return true
+    end
+    -- pick a channel for hour h (generation gen) and tell the network
+    function C:Announce(h, gen)
+        if not self:SecretLive() or self.picking or chatLocked() then return nil end   -- (the go-live day: Codex Astra 12-23)
+        local rec = { hour = h, gen = gen or 0, name = VN.TAG .. code(6), pw = code(8), by = self.me, told = {}, mine = time(), strong = true }
+        if not better(rec, self.secrets[h]) then return nil end
+        -- in it BEFORE anyone hears of it: the first in owns it (vnet-hour-sim 12-23: the move waited for 120 queued
+        -- whispers, a follower got in first and owned it, and players checking the owner left again). Told only once
+        -- we're really in, alone (a join the game refused, e.g. too many channels, would hand it to whoever came
+        -- first: Codex Astra 12-23).
+        self.picking = rec
+        self.joinedAt = time()
+        JoinTemporaryChannel(rec.name, rec.pw)
+        hideFromChat(rec.name)
+        C_Timer.After(3, function()
+            local function drop(why)
+                self.picking = nil
+                log("SECRET_JOIN_FAILED", why)
+                -- (remembered, so the next cleanup leaves it if the game holds chat now: Codex Sol)
+                self:RememberSecret(rec.name)
+                if (joinedTo(rec.name) or listed(rec.name)) and not chatLocked() then LeaveChannelByName(rec.name) end
+            end
+            if not better(rec, self.secrets[h]) then return drop("someone else's pick came") end
+            if not joinedTo(rec.name) or Net.Blocked(rec.name) then return drop("the game didn't let us in") end
+            -- we must OWN it: read its member list (only the selected channel has one: select it, read 3 s later) and find
+            -- the owner flag on our own name (a count alone can be missing: Codex Sol)
+            self:OwnsCheck(rec.name, function(mine)
+                self.picking = nil
+                if not mine then return drop("not ours") end
+                if not better(rec, self.secrets[h]) then return drop("someone else's pick came") end
+                -- (tell first: moving to it clears the member list we tell from)
+                self:Spread(rec, math.huge, true)
+                self:AcceptSecret(rec, "we picked it")
+                self:WatchEcho(rec)
+            end)
+        end)
+        return rec
+    end
+    -- do we own channel `name`? fn(true / false), after selecting it and reading its list
+    function C:OwnsCheck(name, fn)
+        local function index()
+            for d = 1, (GetNumDisplayChannels and GetNumDisplayChannels() or 0) do
+                local n, header = GetChannelDisplayInfo(d)
+                if not header and type(n) == "string" and n == name then return d end
+            end
+        end
+        local function read()
+            local i = index()
+            if not (i and C_ChatInfo and C_ChatInfo.GetChannelRosterInfo) then return fn(false) end
+            local _, _, _, _, count = GetChannelDisplayInfo(i)
+            for r = 1, math.min(tonumber(count) or 0, 50) do
+                local ok, n, isOwner = pcall(C_ChatInfo.GetChannelRosterInfo, i, r)
+                if ok and isOwner == true and not secret(n) then return fn(Net.Canon(n) == self.me) end
+            end
+            fn(false)
+        end
+        Net.Turn(function()
+            local i = index()
+            if i and SetSelectedDisplayChannel and not (ChannelFrame and ChannelFrame:IsShown()) then pcall(SetSelectedDisplayChannel, i) end
+            C_Timer.After(3, read)
+        end)
+    end
+    function C:WatchEcho(rec)
+        local h = rec.hour
+        -- not a founder: if nobody passes it back within 90 s, the others don't trust us yet; let it go
+        if not VN.FOUNDERS[self.me] then
+            C_Timer.After(90, function()
+                if self.secrets[h] == rec and not rec.echoed then
+                    log("SECRET_DROPPED", "nobody followed")
+                    self.secrets[h] = nil
+                    self.state.mineSkipUntil = time() + 3600   -- (don't try again this hour)
+                    if h == self.hour then self.secretOn = nil; self.state.secret = nil; self:SwitchTo(self.hour, 0) end
+                end
+            end)
+        end
+        return rec
+    end
+    -- our random channel went wrong (a quiet or hostile owner, refused): a leader picks a new one for this hour
+    function C:Bump(reason)
+        local cur = self.secretOn
+        log("SECRET_BUMP", reason)
+        return self:Announce(self.hour, (cur and cur.gen or 0) + 1)
+    end
+    -- go to a random channel
+    function C:SwitchToSecret(rec)
+        -- one only untrusted players vouched for: on trial now, its owner decides (griefer catalog #8/#9)
+        if rec.votes and not rec.strong and not rec.trial then
+            rec.trial = time()
+            self.trial = rec
+            log("SECRET_TRIAL", rec.by, "votes")
+            C_Timer.After(40, function()
+                if self.trial == rec then self:EndTrial(false, "no owner seen") end
+            end)
+        end
+        self.secretOn = rec
+        self.G.secretWait, self.G.secretWaitAt = nil, nil
+        self.state.slot = nil
+        -- (a channel on trial isn't saved: a /reload goes back to the lobby, never past the owner check; Codex Astra)
+        self.state.secret = not rec.trial and { hour = rec.hour, k = self.shard, name = rec.name, pw = rec.pw, gen = rec.gen, by = rec.by } or nil
+        self:DoSwitch(rec.name, rec.pw, rec.hour, 0)
+    end
+    -- "which channel this hour?": up to 3 players we know of our half, trusted ones first
+    function C:AskSecret()
+        if self.secrets[self.hour] then return end
+        self.askedSecretAt = time()
+        local trusted, rest = {}, {}
+        for _, n in ipairs(self:FreshList()) do
+            if shardOf(n) == self.shard then
+                if self:Trusted(n) then trusted[#trusted + 1] = n else rest[#rest + 1] = n end
+            end
+        end
+        for _, n in ipairs(self.main.roster or {}) do if self:Known(n) then rest[#rest + 1] = n end end
+        -- and up to 3 founders of our half (a brand-new player knows nobody, and the lobby's leaders can be banned from
+        -- it: Codex Astra); one offline just doesn't answer
+        local founders = {}
+        for n in pairs(VN.FOUNDERS) do if shardOf(n) == self.shard and n ~= self.me then founders[#founders + 1] = n end end
+        local asked, used = 0, {}
+        local function ask(n)
+            if used[n] or n == self.me then return false end
+            used[n] = true
+            asked = asked + 1
+            self:Send(n, ("s:%d:%d"):format(self.hour, self.shard))
+            return true
+        end
+        -- (founders on their own count: offline ones mustn't use up the asks for players who know: Codex Sol)
+        for _ = 1, 3 do if #founders > 0 then ask(table.remove(founders, math.random(#founders))) end end
+        local others = 0
+        for _, list in ipairs({ trusted, rest }) do
+            while others < 3 and #list > 0 do
+                if ask(table.remove(list, math.random(#list))) then others = others + 1 end
+            end
+        end
+        if asked > 0 then log("ASKED_CHANNEL", tostring(asked)) end
+    end
+    -- someone told us the channel of an hour
+    function C:OnSecret(sender, h, k, gen, name, pw)
+        if not self:SecretLive() then return end   -- (before the go-live day nobody follows a random channel)
+        if not gen or gen > 999 then return end   -- (a 300-digit generation broke the message format: griefer #17, 12-24)
+        if k ~= self.shard or (h ~= self.hour and h ~= self.hour + 1) then return end
+        if not (name:match(SECRET_NAME) and #pw >= 4 and #pw <= 16 and pw:match("^[%w]+$")) then return end
+        local cur = self.secrets[h]
+        local v = self.secretVotes[h] or {}
+        self.secretVotes[h] = v
+        local key = gen .. "|" .. name .. "|" .. pw   -- (the password too: a third voice with another password is no agreement, Codex Astra)
+        local trusted = self:Trusted(sender)
+        local vv = v[key]
+        if not trusted and self.trialFailHour == self.hour and self.liars and self.liars[sender] then return end   -- (griefer #12)
+        -- a flood of made-up claims can't grow this without end, nor crowd out a real one: a player we don't trust backs
+        -- at most 3 different claims an hour (started or joined: Codex Sol), and at most 40 are counted; trusted always
+        if not trusted then
+            v.by = v.by or {}
+            if not (vv and vv.from[sender]) and (v.by[sender] or 0) >= 3 then return end
+            if not vv then
+                local nk = 0
+                for kk in pairs(v) do if kk ~= "by" then nk = nk + 1 end end
+                if nk >= 40 then return end
+            end
+        end
+        if not vv then
+            vv = { n = 0, from = {} }
+            v[key] = vv
+        end
+        if not vv.from[sender] then
+            vv.from[sender], vv.n = true, vv.n + 1
+            if not trusted then v.by[sender] = (v.by[sender] or 0) + 1 end
+        end
+        if cur and cur.name == name and cur.gen == gen then
+            if cur.pw == pw then
+                cur.told[sender] = true
+                if trusted and not cur.strong then cur.strong, cur.votes = true, nil end   -- (a trusted player backs it: Codex Astra 12-24)
+                if cur.by == self.me then cur.echoed = true end   -- (someone took our pick on: they trust us)
+                -- the one on trial: a trusted player vouches for it (not votes: one alt starts a trial, two more "agree" and
+                -- the owner check was skipped; griefer catalog 12-24)
+                if cur.trial and self.trial == cur and trusted then self:EndTrial(true) end
+                return
+            end
+            -- the same channel with another password: only a trusted player corrects one we took on trial or on votes
+            if not (trusted and (cur.trial or not self:Trusted(cur.by))) then return end
+            cur.pw = pw
+            cur.strong, cur.votes = true, nil
+            if self.secretOn == cur then
+                self.pw = pw
+                if not cur.trial then self.state.secret = { hour = cur.hour, k = self.shard, name = cur.name, pw = pw, gen = cur.gen, by = cur.by } end
+                if not joinedTo(cur.name) then self:Join() end
+            end
+            log("SECRET_PASSWORD", sender)
+            -- (a trusted player vouches for it: a trial is settled now, before its timer runs out: Codex Sol)
+            if cur.trial and self.trial == cur then self:EndTrial(true) end
+            return
+        end
+        local rec = { hour = h, gen = gen, name = name, pw = pw, by = sender, told = {}, strong = trusted or nil, votes = not trusted or nil }
+        for s in pairs(vv.from) do rec.told[s] = true end
+        if not better(rec, self.secrets[h]) then return end
+        if not (trusted or vv.n >= VN.SECRET_VOTES) then
+            -- one player we don't trust names this hour's channel: try it and look who owns it (Guard: a trusted owner =
+            -- real, we stay and pass it on; else we leave at once). A griefer can't make a trusted player own a fake.
+            -- (only from the lobby: a channel we already follow is never left for a claim we can't check)
+            -- (and not again within 2 minutes of a failed one: a stream of fakes can't keep us joining and leaving)
+            if h ~= self.hour or self.trial or self.secrets[h] or self:Hostile(sender) or (self.trialUntil or 0) > time() then return end
+            rec.trial = time()
+            self.trial = rec
+            log("SECRET_TRIAL", sender)
+            self:AcceptSecret(rec, "on trial: its owner decides")
+            C_Timer.After(40, function()   -- (no owner seen by then: not real)
+                if self.trial == rec then self:EndTrial(false, "no owner seen") end
+            end)
+            return
+        end
+        -- votes for THIS hour = a trial at once: the same limits as one claim (one trial at a time, the 2-minute pause after a
+        -- failed one, never from a hostile sender), or alts raising the generation keep players bouncing (Codex Astra 12-24)
+        if not trusted and h == self.hour and (self.trial or self:Hostile(sender) or (self.trialUntil or 0) > time()) then return end
+        -- (tell first: moving to it clears the member list we tell from; a leader tells its whole channel)
+        -- (one only votes back is passed on once its owner checked out: EndTrial)
+        if trusted then
+            if self:Leads() then self:Spread(rec, math.huge, true) else self:Spread(rec, VN.SPREAD_RELAY) end
+        end
+        self:AcceptSecret(rec, trusted and "from a trusted player" or (vv.n .. " players agree"))
+        -- a pick from a player who isn't a founder: say we took it on (its 90 s check; Codex Astra: the ones it told
+        -- never passed it back to it, so a good pick was dropped)
+        if not VN.FOUNDERS[sender] then self:Send(sender, self:SecretMsg(rec)) end
+    end
+    -- A leader on the hour's random channel also sits in the lobby (this hour's formula channel) and tells everyone who
+    -- turns up there where the network is, once a minute (players logging in mid-hour have nobody to ask).
+    function C:Beacon()
+        self.beaconAt = time()
+        local rec = self.secretOn
+        if not (self:Leads() and rec and rec.hour == self.hour and not rec.trial) or chatLocked() then return end
+        local name, pw = channelFor(self.hour, 0)
+        self.lobbyName = name
+        local refused = Net.Blocked(name)
+        if not joinedTo(name) and not refused then
+            JoinTemporaryChannel(name, pw)
+            hideFromChat(name)
+        end
+        self.lobby = self.lobby or Net.New(name, function()
+            local r, lb = self.secretOn, self.lobby
+            if not (r and lb and lb.channel == self.lobbyName) or r.trial then return end   -- (never one on trial: Codex Sol)
+            local msg, n = self:SecretMsg(r), 0
+            for _, m in ipairs(lb.roster or {}) do
+                if n >= 40 then break end
+                if validName(m) and m ~= self.me and not r.told[m] and not self:Hostile(m) and self.main:Reachable(m) then
+                    r.told[m] = true
+                    n = n + 1
+                    self:Send(m, msg)
+                end
+            end
+        end, {})
+        if self.lobby.channel ~= name then self.lobby:SetChannel(name) end
+        self.lobby:RequestRoster(true)
+    end
+    -- a channel on trial: its owner turned out trusted (ok) or not
+    function C:EndTrial(ok, why)
+        local rec = self.trial
+        if not rec then return end
+        self.trial, rec.trial = nil, nil
+        if ok then
+            rec.strong = true   -- (its owner is trusted)
+            log("SECRET_TRIAL_OK", self.owner)
+            if self.secretOn == rec then self.state.secret = { hour = rec.hour, k = self.shard, name = rec.name, pw = rec.pw, gen = rec.gen, by = rec.by } end
+            self:Spread(rec, VN.SPREAD_RELAY)
+            return
+        end
+        log("SECRET_TRIAL_FAILED", why)
+        -- the pause doubles with each failed trial this hour (2, 4, 8, 16, 20 min) and its sender is ignored for the hour: a
+        -- stream of fakes from alts can't keep players joining and leaving (griefer #12, 12-24)
+        if self.trialFailHour ~= self.hour then self.trialFailHour, self.trialFails, self.liars = self.hour, 0, {} end
+        self.trialFails = self.trialFails + 1
+        if rec.by then self.liars[rec.by] = true end
+        self.trialUntil = time() + math.min(1200, 120 * 2 ^ (self.trialFails - 1))
+        if self.secrets[rec.hour] == rec then self.secrets[rec.hour] = nil end
+        if self.secretOn == rec then self:SwitchTo(self.hour, 0) end
     end
     -- a /reload keeps the channel: no hand-over then (PLAYER_LOGOUT fires for both)
     local function reloading() C.reloading = true end
@@ -1088,6 +1602,9 @@ function VN.BuildCore()
         if tonumber(h) ~= self.hour and tonumber(h) ~= self.hour - 1 then return end
         -- a Void player we've heard from this hour is never marked from reports (only Void clients answer checks)
         if who == self.me or self:HardHostile(who) or self:Fresh(who) then return end
+        -- nor a founder or a player we trust: only our own eyes mark them (3 alts could otherwise mark an offline founder
+        -- ahead of time and its picks would be ignored for a day; griefer #15, 12-24)
+        if VN.FOUNDERS[who] or self:Trusted(who) then return end
         local w = self.witness[who] or {}
         self.witness[who] = w
         w[sender] = time()
@@ -1113,6 +1630,7 @@ function VN.BuildCore()
         if tag == "O" then
             -- "are you a Void client?": answer, at most every 30 s each
             local now = time()
+            if #self.queue > 150 then return end   -- (a whisper flood from many alts can't pile up our send queue: griefer #17)
             if self.answered[sender] and now - self.answered[sender] < 30 then return end
             self.answered[sender] = now
             self:Send(sender, "o")
@@ -1121,6 +1639,7 @@ function VN.BuildCore()
             s, h = tonumber(s), tonumber(h)
             if not (s and h) or h ~= self.hour or s <= self.slot or s > VN.MAX_SLOT then return end
             if self.lastResort == self.hour then return end   -- back on the main channel for the hour: stay
+            if self.secretOn then return end   -- (a random channel has no backups: only a leader replaces it, with S)
             -- only from a player who was in our channel at the last read; to move, also heard from before this message
             local mate = false
             for _, n in ipairs(self.main.roster or {}) do if n == sender then mate = true break end end
@@ -1166,6 +1685,7 @@ function VN.BuildCore()
             k = tonumber(k) or 0
             if not (s and h) or not knew or k >= VN.SHARDS then return end
             local now = time()
+            if #self.queue > 150 then return end   -- (griefer #17)
             self.answeredQ = self.answeredQ or {}
             if self.answeredQ[sender] and now - self.answeredQ[sender] < 30 then return end
             self.answeredQ[sender] = now
@@ -1190,6 +1710,27 @@ function VN.BuildCore()
         elseif tag == "n" then
             local k, count, list = msg:match("^n:(%d):(%d+):(.*)$")
             if k then self:OnNames(sender, tonumber(k), tonumber(count), list) end
+        elseif tag == "S" then
+            -- "the channel of hour h (half k, generation gen) is name / pw"
+            local h, k, gen, name, pw = msg:match("^S:(%d+):(%d):(%d+):([%w]+):([%w]+)$")
+            if h then self:OnSecret(sender, tonumber(h), tonumber(k), tonumber(gen), name, pw) end
+        elseif tag == "s" then
+            -- "which channel this hour?": answered for anyone not marked hostile (the name is no secret worth keeping any
+            -- more: every player checks the owner before staying; vnet-hour-sim 12-23: players in the lobby were never
+            -- answered by players they knew who had moved on)
+            local h, k = msg:match("^s:(%d+):(%d)$")
+            h, k = tonumber(h), tonumber(k)
+            if not h or k ~= self.shard then return end
+            local now = time()
+            self.answeredS = self.answeredS or {}
+            if #self.queue > 150 then return end   -- (griefer #17)
+            if self.answeredS[sender] and now - self.answeredS[sender] < 30 then return end
+            self.answeredS[sender] = now
+            local rec = self.secrets[h]
+            if rec and not rec.trial then   -- (never one still on trial: Codex Astra)
+                rec.told[sender] = true
+                self:Send(sender, self:SecretMsg(rec))
+            end
         end
     end
 
@@ -1349,6 +1890,18 @@ function VN.BuildCore()
         if self.G.stuck then lines[#lines + 1] = "VoidNet: every backup of this hour was taken; still sharing with players heard from." end
         local b = self.G.bannedMe
         if b and b.ch == self.channel then lines[#lines + 1] = "VoidNet: the game won't let you into this hour's channel (it says \"not allowed\"; it may be full). Still sharing with players heard from; trying again every 5 minutes." end
+        local sec = self.secretOn
+        if sec and sec.hour == self.hour then
+            lines[#lines + 1] = ("VoidNet: this hour's channel is a random one, picked by %s%s; only a trusted player can own it."):format(
+                sec.by == self.me and "you" or (self:Trusted(sec.by) and "a trusted player" or "players who agree on it"), sec.gen > 0 and " (replaced)" or "")
+        elseif not sec then
+            lines[#lines + 1] = "VoidNet: no random channel this hour yet (no trusted player online to pick one): the usual channel."
+        end
+        local tn = 0
+        for n in pairs(type(self.state.trust) == "table" and self.state.trust or {}) do if self:Trusted(n) then tn = tn + 1 end end
+        local mine = self.state.mine
+        lines[#lines + 1] = ("VoidNet: %d trusted player%s known (a month of confirmed data); you have shared data on %d day%s."):format(
+            tn, tn == 1 and "" or "s", type(mine) == "table" and tonumber(mine.d) or 0, (type(mine) == "table" and tonumber(mine.d) == 1) and "" or "s")
         local oc = self:OtherCount()
         if oc > 0 then lines[#lines + 1] = ("VoidNet: %d on the other half's channel (told %d min ago)."):format(oc, math.floor((time() - self.otherCount.at) / 60)) end
         local why = Net.BlockReason(self.channel)
@@ -1446,11 +1999,27 @@ function VN.BuildCore()
     end)
     if C_ChatInfo and C_ChatInfo.RegisterAddonMessagePrefix then C_ChatInfo.RegisterAddonMessagePrefix(VN.PREFIX) end
 
+    function C:RefreshMe()
+        local m = Net.Me()
+        if not validName(m) or m == self.me then return false end
+        log("ME", m, self.me)
+        self.me = m
+        local k = shardOf(m)
+        if k ~= self.shard then
+            self.shard = k
+            self.secrets, self.secretVotes, self.secretOn, self.trial = {}, {}, nil, nil
+            self.state.secret, self.state.slot = nil, nil
+            if self.started then self:SwitchTo(self.hour, 0) else self.channel, self.pw = channelFor(self.hour, 0) end
+        end
+        return true
+    end
     -- start: the hour's saved backup (after a /reload), join a little after login, read members
     function C:Start()
         if self.started then return end
         self.started = true
         C_Timer.After(9, function()
+            self:RefreshMe()   -- (safety net: our name read again)
+            if self.main.channel ~= self.channel then self.main:SetChannel(self.channel) end
             -- the hour's saved backup (after a /reload), read now: every Void addon's saved copy has merged by
             -- then (Sol release review: at the first addon's start a newer copy could still be on its way)
             -- only our half's (a save from before the halves is half 0's: a half-1 player updating mid-hour would
@@ -1462,6 +2031,17 @@ function VN.BuildCore()
             if tonumber(self.state.lastResort) == self.hour and (tonumber(self.state.lastResortK) or 0) == self.shard then self.lastResort = self.hour end
             -- (v9 saved "kept out" for a /reload and the reload never tried; a reload is a fresh try now: 12-23)
             self.state.banned = nil
+            -- this hour's random channel (a /reload): straight back to it
+            local sec = self.state.secret
+            if self:SecretLive() and type(sec) == "table" and tonumber(sec.hour) == self.hour and (tonumber(sec.k) or 0) == self.shard
+                and type(sec.name) == "string" and sec.name:match(SECRET_NAME) and type(sec.pw) == "string" and hourNow() == self.hour then
+                local rec = { hour = self.hour, gen = tonumber(sec.gen) or 0, name = sec.name, pw = sec.pw, by = sec.by, told = {}, strong = true }
+                self.secrets[self.hour] = rec
+                self.secretOn = rec
+                self.channel, self.pw, self.slot = rec.name, rec.pw, 0
+                self.main:SetChannel(rec.name)
+                s0 = 0
+            end
             if s0 > 0 and self.slot == 0 and hourNow() == self.hour then
                 self.slot = s0
                 self.channel, self.pw = channelFor(self.hour, s0)
@@ -1469,19 +2049,57 @@ function VN.BuildCore()
             end
             self:Join()
             C_Timer.After(3, function() self.main:RequestRoster(true) end)
+            -- not on a random channel: ask the players we know which one this hour is
+            if not self.secretOn then C_Timer.After(20, function() self:AskSecret() end) end
             -- the other half: its count and some names, once we've heard from a few Void players
             C_Timer.After(60, function() self:AskNames() end)
         end)
         -- on the hour (server time) everyone moves to the new hour's main channel together; every 15 s
         C_Timer.NewTicker(15, function()
+            self:RefreshMe()
             local h = hourNow()
             if h ~= self.hour then
                 self.G.stuck, self.G.stuckAt = nil, nil
                 self.bannedFrom, self.G.bannedMe = nil, nil   -- (a new channel: a new try)
-                self:SwitchTo(h, 0)
+                self.G.secretWait, self.G.secretWaitAt = nil, nil
+                for hh in pairs(self.secrets) do if hh < h then self.secrets[hh] = nil end end
+                self.trialUntil = nil   -- (a new hour: the trial pause starts over; liars are per hour already: Codex Sol 12-24)
+                for hh in pairs(self.secretVotes) do if hh < h then self.secretVotes[hh] = nil end end
+                -- the hour's random channel if we were told it; else the formula channel (the lobby), and ask
+                local rec = self.secrets[h]
+                if rec then
+                    self.hour = h
+                    self:SwitchToSecret(rec)
+                else
+                    self:SwitchTo(h, 0)
+                    C_Timer.After(20 + math.random() * 20, function() self:AskSecret() end)
+                end
                 C_Timer.After(90 + math.random() * 60, function() self:AskNames() end)
                 return
             end
+            -- RANDOM CHANNELS: a leader picks the next hour's at :55, and this hour's when there is none yet (a minute
+            -- after the hour, so one picked before the hour has had time to reach us)
+            local into = ((GetServerTime and GetServerTime()) or time()) % 3600
+            -- (each leader waits its own 0-90 s more: a second founder online then mostly hears the first's pick and keeps quiet)
+            self.pickDelay = self.pickDelay or math.random(0, 90)
+            if self:LeaderNow() and not chatLocked() then
+                if into >= VN.ANNOUNCE_AT + self.pickDelay and not self.secrets[self.hour + 1] then
+                    self:Announce(self.hour + 1, 0)
+                elseif not self.secrets[self.hour] and into >= 60 + self.pickDelay and into < VN.ANNOUNCE_AT - 60 then
+                    self:Announce(self.hour, 0)
+                end
+            end
+            -- a follower whose random channel went wrong and no leader replaced it: the lobby after VN.SECRET_WAIT
+            if self.G.secretWait and time() - (self.G.secretWaitAt or 0) >= VN.SECRET_WAIT then
+                self.G.secretWait, self.G.secretWaitAt = nil, nil
+                log("SECRET_LOBBY", "no new channel came")
+                self.secrets[self.hour] = nil
+                self:SwitchTo(self.hour, 0)
+            end
+            -- in the lobby: ask now and then which channel this hour is
+            if not self.secretOn and time() - (self.askedSecretAt or 0) >= VN.ASK_SECRET then self:AskSecret() end
+            -- a leader on a random channel: the lobby beacon, once a minute
+            if self.secretOn and time() - (self.beaconAt or 0) >= 60 then self:Beacon() end
             -- kept out of our channel (full, most likely): knock again every 5 minutes
             if self.bannedFrom == self.channel and time() - (self.bannedAt or 0) >= VN.KNOCK_EVERY and not chatLocked() then
                 self:Knock()
@@ -1606,6 +2224,15 @@ function Obj:CheckLegacy()
 end
 
 function Obj:Hostile(name) return self.core:Hostile(name) end
+
+-- The trust record (VERSION 11). Call Confirmed(name) when a value this player sent you was CONFIRMED (another player
+-- sent the same, or you saw it yourself): only confirmed data counts toward trust. Call SharedData() when you send
+-- your own data to others (your own record: whether you may pick the hour's channel). Older cores lack them: no-op.
+function Obj:Confirmed(name)
+    if type(name) == "table" then for _, n in ipairs(name) do self:Confirmed(n) end return end
+    if self.core.Contributed then self.core:Contributed(name) end
+end
+function Obj:SharedData() if self.core.SharedData then self.core:SharedData() end end
 
 -- runs this addon: on the old channel (everyone there does), or heard from lately
 function Obj:Runs(name)

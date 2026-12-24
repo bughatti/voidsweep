@@ -98,6 +98,39 @@ local function live(spec) return spec ~= nil and not (spec.paused and spec.pause
 local function base(n) return type(n) == "string" and (n:match("^([^%-]+)") or n) or nil end
 S.Base = base
 
+-- VoidNet 11's trust record (2026-12-23, the user: managers must have CONTRIBUTED, and data only counts once another
+-- player confirmed it): a player whose value got confirmed earns a contribution day; our own new finds count toward
+-- our own record. Older VoidNet cores lack these: nothing happens.
+local function credit(holder)
+    local c = rawget(_G, "VoidNetCore")
+    if c and c.Contributed and type(holder) == "string" and holder ~= "" then pcall(c.Contributed, c, holder) end
+end
+local function creditMine()
+    local c = rawget(_G, "VoidNetCore")
+    if c and c.SharedData then pcall(c.SharedData, c) end
+end
+-- does a player we already trust (VoidNet) back this value too?
+-- each giver of a value is credited once for it (Codex Astra 12-24: every new agreeing alt re-credited the earlier
+-- givers, a fresh day each time, without a new report)
+local creditedFor = setmetatable({}, { __mode = "k" })
+local function creditAll(x)
+    if not (x and x.h) then return end
+    local done = creditedFor[x]
+    if not done then done = {}; creditedFor[x] = done end
+    for h in pairs(x.h) do
+        if not done[h] then done[h] = true; credit(h) end
+    end
+end
+local function trustedIn(x)
+    local c = rawget(_G, "VoidNetCore")
+    if not (c and c.Trusted and x and x.h) then return false end
+    for h in pairs(x.h) do
+        local ok, t = pcall(c.Trusted, c, h)
+        if ok and t then return true end
+    end
+    return false
+end
+
 local Net = {}
 Net.__index = Net
 
@@ -281,6 +314,14 @@ end
 -- are); Release(kind, piece) lets a piece's held finds go at once (you left that map / dungeon)
 function Net:Report(kind, piece, key, value, hold)
     local ok, changed = self:report(kind, piece, key, value)
+    if ok and changed then
+        creditMine()   -- (a new find of ours: our own record, VoidNet 11)
+        -- players who gave this same value before we saw it ourselves: now confirmed
+        local sp = self.kinds[kind]
+        local rec = sp and sp.store and sp.store[piece] and sp.store[piece][key]
+        local x = rec and rec.vals and rec.vals[value]
+        creditAll(x)
+    end
     -- only a NEW or changed find waits: reporting what you already had (every login) keeps its state
     if ok and changed and hold and hold > 0 then
         local rec = self.kinds[kind].store[piece][key]
@@ -375,6 +416,11 @@ function Net:take(kind, piece, key, value, holder)
     local before = relay(spec, rec, true)
     x.h[holder] = true
     x.n = x.n + 1
+    -- confirmed contributions (VoidNet 11 trust): only a value someone independent backs counts: it matches our own find,
+    -- or a player we already trust gave it too; then everyone who gave it is credited (once a day: VoidNet). (griefer
+    -- catalog #14, 12-24: reaching the bar was enough, so two alts giving the same made-up data every day, or one player
+    -- alone on a need-1 kind, would have been trusted by everyone after a month)
+    if (rec.own and rec.own == value) or trustedIn(x) then creditAll(x) end
     -- the addon's own store learns of every accepted vote (VoidQuest's quest data keeps its own rules)
     if spec.onTake then pcall(spec.onTake, piece, key, value, holder, orig) end
     local after = relay(spec, rec, true)
