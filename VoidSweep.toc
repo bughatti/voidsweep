@@ -2,8 +2,8 @@
 ## Title: |cff00c7ffVoidSweep|r
 ## Notes: Live rare radar (WoW Forever and Midnight): rares that are up right now, shared between players, plus treasures and world bosses on Midnight. Click a pin for directions.
 ## Author: Vede
-## Version: 0.2.64
-## SavedVariables: VoidSweepDB, VoidPresenceDB
+## Version: 0.2.65
+## SavedVariables: VoidSweepDB, VoidPresenceDB, VoidNet12DB
 ## SavedVariablesPerCharacter: VoidSweepCharDB
 ## IconTexture: Interface\Icons\INV_Misc_Map_01
 
@@ -17,6 +17,8 @@ Poi.lua
 PresenceBox.lua
 WhisperNet.lua
 VoidNet.lua
+VoidSig.lua
+VoidNet12.lua
 VoidSwarm.lua
 VoidSwarmLink.lua
 VoidSync.lua

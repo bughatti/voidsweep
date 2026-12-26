@@ -184,7 +184,7 @@ function P:Update()
     for addon in pairs(self.lines) do names[#names + 1] = addon end
     -- "VoidNet" (everyone on the one channel) first, "Layer helpers" (VoidLayer's line) under it, the rest A-Z
     -- (the user, 2026-11-17)
-    local FIRST = { VoidNet = 1, VoidLayer = 2 }
+    local FIRST = { VoidNet = 1, VoidNet12 = 1.5, VoidLayer = 2 }   -- (VoidNet12 = the new swarm's test line, 12-25)
     table.sort(names, function(a, b)
         local fa, fb = FIRST[a] or 9, FIRST[b] or 9
         if fa ~= fb then return fa < fb end

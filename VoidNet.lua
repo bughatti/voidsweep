@@ -1481,6 +1481,9 @@ function VN.BuildCore()
                 -- (a list that had gone stale counts again from now: redrawn even when it's the same, Astra 12-24)
                 if not self:LiveLobby() then self.lobbyShown = nil end
                 self.lobbyAt = time()
+                -- kept over a /reload: the box shows it until the list is read again (the user 12-25: "a reload shouldn't break
+                -- anything", it showed 34 for a minute or two before the lobby came back)
+                self.state.lobbySeen = { n = lb:Others() or lb.count, at = time(), hour = self.hour }
                 local names = {}
                 for i, n in ipairs(lb.roster or {}) do names[i] = n end
                 table.sort(names)
@@ -1500,14 +1503,34 @@ function VN.BuildCore()
         end, {})
         if self.lobby.channel ~= name then self.lobby:SetChannel(name) end
         self.lobby:RequestRoster(true)
+        -- still in it with a known count = still fresh: the game sends the list again only when it changed, so an unchanged
+        -- lobby went "stale" after 150 s and the box fell to ~30 (the user 12-25; VoidDev minute log: lcnt missing some minutes)
+        if joinedTo(name) and self.lobby.count and self.lobby.channel == name then self.lobbyAt = time() end
     end
     -- the lobby a leader sits in beside its random channel, while its list is fresh and we're still in it: the box
     -- counts its members too (the user 12-24: "a couple days ago we had hundreds, are we not part of that channel
     -- anymore": a leader on a random channel showed only its own channel, 1 member, and the players heard from)
     function C:LiveLobby()
         local lb = self.lobby
-        if not (lb and self.secretOn and self.lobbyName and lb.channel == self.lobbyName and lb.channel ~= self.channel) then return nil end
-        if not lb.count or time() - (self.lobbyAt or 0) > VN.LOBBY_FRESH or not joinedTo(lb.channel) then return nil end
+        -- (why it does or doesn't count, logged each time that changes: the user 12-25 saw 214 drop to ~30 after a /reload)
+        local why
+        if not lb then why = "no lobby"
+        elseif not self.secretOn then why = "no random channel"
+        elseif not self.lobbyName then why = "no lobby name"
+        elseif lb.channel ~= self.lobbyName then why = "other channel"
+        elseif lb.channel == self.channel then why = "lobby is main"
+        elseif not lb.count then why = "no count"
+        elseif time() - (self.lobbyAt or 0) > VN.LOBBY_FRESH then why = "stale " .. (time() - (self.lobbyAt or 0))
+        elseif not joinedTo(lb.channel) then why = "not joined" end
+        if why ~= self.lobbyWhy then
+            self.lobbyWhy = why
+            -- (its own short log, so the main one stays as other checks read it)
+            local ll = self.state.lobbyLog
+            if type(ll) ~= "table" then ll = {}; self.state.lobbyLog = ll end
+            ll[#ll + 1] = { t = time(), a = why or ("live " .. tostring(lb.count)), ch = self.channel }
+            while #ll > 30 do table.remove(ll, 1) end
+        end
+        if why then return nil end
         return lb
     end
     -- a channel on trial: its owner turned out trusted (ok) or not
@@ -2094,6 +2117,8 @@ function VN.BuildCore()
     function C:Start()
         if self.started then return end
         self.started = true
+        -- the lobby list read again soon after a /reload (a leader on a random channel), not at the next minute check
+        C_Timer.After(12, function() if self.secretOn and time() - (self.beaconAt or 0) >= 10 then self:Beacon() end end)
         C_Timer.After(9, function()
             self:RefreshMe()   -- (safety net: our name read again)
             if self.main.channel ~= self.channel then self.main:SetChannel(self.channel) end
@@ -2462,6 +2487,13 @@ function Obj:Void()
             add(l.roster, l)
             floor = math.max(floor, l:Others() or 0)
         end
+    end
+    -- right after a /reload, before the lobby list is read again: the lobby count from before it (same hour, under 10 min)
+    local ls = core.state and core.state.lobbySeen
+    -- (only until this session reads the lobby itself: a stale or left lobby must stop counting, vnet-test 12-24)
+    if type(ls) == "table" and not lb and not core.lobbyAt and tonumber(ls.hour) == core.hour and time() - (tonumber(ls.at) or 0) < 600 then
+        known = true
+        floor = math.max(floor, (tonumber(ls.n) or 0) + core:OtherCount())
     end
     add(core:FreshList())
     if not known and n == 0 then return nil end

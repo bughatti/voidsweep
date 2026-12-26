@@ -1,5 +1,9 @@
 # VoidSweep Changelog
 
+## 0.2.65 — 2026-12-26
+- WoW Forever: after a /reload the Void online count no longer drops to just your hourly channel for a minute or two: the lobby is read again right away and its last count is shown until then.
+- Under the hood: groundwork for the next version of the Void network (switched off for now: nothing changes for you).
+
 ## 0.2.64 — 2026-12-24
 - WoW Forever: while you hold a random hourly channel, the Players online count also counts the players in your half's usual channel, so it shows the whole network again instead of only you.
 
