@@ -1,5 +1,10 @@
 # VoidSweep Changelog
 
+## 0.2.66 — 2026-12-26
+- **WoW Forever: layer hops between Void players work much better.** Your addon carries the Void layer engine, which now finds helpers through each zone's *keepers*: a few long-time Void players who know which Void players are on which layer. With Help others change layer on (as before), you're one of the players others can find.
+- **The next Void network now runs for everyone,** beside the current one: a few short whispers a minute, never in fights, dungeons, raids or battlegrounds.
+- If you've shared a lot with other Void players for a month, your addon may also help as a zone keeper. A chat line tells you when it starts; turn off "Help others change layer" to stop.
+
 ## 0.2.65 — 2026-12-26
 - WoW Forever: after a /reload the Void online count no longer drops to just your hourly channel for a minute or two: the lobby is read again right away and its last count is shown until then.
 - Under the hood: groundwork for the next version of the Void network (switched off for now: nothing changes for you).

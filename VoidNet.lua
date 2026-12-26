@@ -123,7 +123,7 @@ VN.ASK_COLD     = 60                 -- no contact with the other half: ask our 
 -- confirmed contributions from now on (VN.TRUST_*); it decides whose relays count at once and who may be handed the
 -- channel, and once real records exist it can let regular players lead too.
 VN.FOUNDERS = {
-    ["Vede Tinkerline"] = true, ["Amorae Tinkerline"] = true, ["Mirathel Tinkerline"] = true, ["Murrath Tinkerline"] = true,
+    ["Vede Tinkerline"] = true, ["Amorae Tinkerline"] = true, ["Mirathel Tinkerline"] = true, ["Murrath Tinkerline"] = true, ["Murrathe Tinkerline"] = true,   -- (Murrathe: the Alliance collector on the laptop, 12-26)
     ["Vedi Tinkerline"] = true, ["Vediathon Tinkerline"] = true, ["Twelve Seventeight"] = true, ["Tinkerline Bankalt"] = true,
     ["Vede Datasets"] = true, ["Death Bobb"] = true, ["Felecia Tinkerline"] = true, ["Shammy Tinkerline"] = true,
     ["Stratosphere Tinkerline"] = true, ["Warden Chai"] = true,

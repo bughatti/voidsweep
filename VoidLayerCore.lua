@@ -27,7 +27,7 @@
 --   5. Fresh camp:            C:1:zone:pair:cx:cy:age   never relayed; a pack died around a Void
 --                             player at that grid cell on that layer, age s ago (section 5)
 --     You accept only the invite from the host you asked, while asking; check your layer
---     changed; leave (or stay, if leaving sent you back once). One hop every 5 minutes.
+--     changed; leave (or stay, if the player ticked Stay grouped). One hop every 5 minutes.
 -- Hosting is ON unless turned off (the user, 11-09: a hop only works when someone hosts).
 -- A host only invites while solo, alive, out of combat, outside instances, on the asked
 -- layer and zone, at most once every 2 minutes and 8 times an hour, and only channel members.
@@ -44,7 +44,7 @@ local ADDON, ns = ...
 -- 2: a hop counts any move off your layer; the hop group is always left (2026-11-10)
 -- 3: one channel per faction, so this core must win over an older copy's both-factions one (2026-11-10)
 -- 4: layer names from the layer's own number, the same for every player (2026-11-14)
-local CORE_VERSION = 10  -- 10 (2026-11-24): Move group (GM/GA/GI/GR/GX, section 8); 9 (2026-11-17): VoidNet, the one channel + Help switch in every Void addon; 5 (2026-11-14): layer = server number only (canon); 6: S, players seen per layer; 7: group rejoin (GQ/GL/RJ/RA); 8: hosting from a Group Finder listing
+local CORE_VERSION = 11  -- 11 (2026-12-26): asks the zone keepers first (VoidNet12 PART E); 10 (2026-11-24): Move group (GM/GA/GI/GR/GX, section 8); 9 (2026-11-17): VoidNet, the one channel + Help switch in every Void addon; 5 (2026-11-14): layer = server number only (canon); 6: S, players seen per layer; 7: group rejoin (GQ/GL/RJ/RA); 8: hosting from a Group Finder listing
 
 local reg = _G.VoidLayerCoreReg or { list = {} }
 _G.VoidLayerCoreReg = reg
@@ -94,7 +94,7 @@ function ns.LayerCoreBuild(owner)
     local MOVE_WAIT     = 45
     local REVERT_WATCH  = 40
     local COOLDOWN      = 300
-    local FIND_WAIT     = 6
+    local FIND_WAIT     = 6       -- the old question's answers; a question that went to the zone keepers waits C.keeperWait (Codex 12-26)
     local HOST_GAP      = 120
     local HOUR_CAP      = 8
     local HOST_STAY     = 180
@@ -274,6 +274,11 @@ function ns.LayerCoreBuild(owner)
         -- hostile): we may be asking them while shut out of the channel, so their answers count (Sol, 2026-11-17)
         if net.core and net.core.Fresh and net.core:Fresh(name) then return true end
         for _, n in ipairs(net.roster or {}) do if n == name then return true end end
+        -- a Void player the swarm (VoidNet12) heard from first hand lately: the zone keepers can name a helper from the
+        -- OTHER half of the channel network, whose list we never read (live 12-26: the mage dropped the rogue's hop
+        -- request as a stranger, "1 didn't answer")
+        local v12 = rawget(_G, "VoidNet12Core")
+        if type(v12) == "table" and v12.on and v12.Spoke and v12:Spoke(name) then return true end
         return false
     end
 
@@ -359,9 +364,8 @@ function ns.LayerCoreBuild(owner)
     ------------------------------------------------------------------
     local lastAsk, asked, seenQ, lastReplyTo = {}, {}, {}, {}
 
-    function C:Ask(zone)
-        if not zone or not forever() then return false end
-        if lastAsk[zone] and now() - lastAsk[zone] < ASK_CD then return false end
+    -- the old layer question: 10 Void players + 4 relays each; only players standing in the zone answer (A / S)
+    function C:AskOld(zone)
         local to = targets(ASK_PEERS, zone)
         if #to == 0 then return false end
         lastAsk[zone], asked[zone] = now(), now()
@@ -370,6 +374,71 @@ function ns.LayerCoreBuild(owner)
         sendAll(("Q:1:1:%d:%s:%s"):format(zone, nonce, me), to, true)
         return true
     end
+    -- Who's on which layer here? The zone's keepers first (VoidNet12 PART E, 2026-12-26: the old question reached ~50 random
+    -- players of 244, so a Void player standing in your zone was rarely asked: Vede's Fresh layer found nobody 23 times,
+    -- moved 4). No keeper, no answer, or nobody free on another layer by their answer = the old question too (players on
+    -- older versions only answer that one).
+    function C:Ask(zone)
+        if not zone or not forever() then return false end
+        if lastAsk[zone] and now() - lastAsk[zone] < ASK_CD then return false end
+        local v12 = rawget(_G, "VoidNet12Core")
+        if type(v12) == "table" and v12.on and v12.ZoneAsk then
+            local okA, sent = pcall(v12.ZoneAsk, v12, zone, function(groups) C.fromKeepers(zone, groups) end)
+            if okA and sent then
+                lastAsk[zone], asked[zone] = now(), now()
+                C.askedKeepers = now()
+                return true
+            end
+        end
+        return self:AskOld(zone)
+    end
+    -- a keeper's answer: the free players named go into the census as helpers on their layer; the count per layer (players
+    -- who told the keeper they're there) is kept beside it (C:Counts). A table field, not a local: locals are at the limit.
+    function C.fromKeepers(zone, groups)
+        local cur, any = Layer:Current(zone), false
+        C.kc = C.kc or {}
+        C.kc[zone] = {}
+        if type(groups) == "table" then
+            census[zone] = census[zone] or {}
+            for _, g in ipairs(groups) do
+                local pair = type(g) == "table" and canon(g.pair)
+                if validPair(pair) then
+                    pair = Layer:Alias(zone, pair)
+                    local k = C.kc[zone][pair]
+                    C.kc[zone][pair] = { n = math.max(tonumber(g.n) or 0, k and k.n or 0), t = now() }
+                    for _, name in ipairs(type(g.names) == "table" and g.names or {}) do
+                        local who = Net.Canon(name)
+                        if who and not secret(who) and validName(who) and who ~= me then
+                            census[zone][who] = { pair = pair, host = true, t = now(), srv = type(g.srv) == "table" and tonumber(g.srv[name]) or nil, viaKeeper = true }
+                            if pair ~= cur then any = true end
+                        end
+                    end
+                    C:Label(zone, pair)
+                    noteSeen(zone, pair)
+                end
+            end
+        end
+        C.hlog(type(groups) == "table" and (any and "keeperHelp" or "keeperNone") or "keeperSilent", nil, "cur " .. tostring(cur))
+        -- a hop waiting on this answer goes on now (helpers found) or waits the old question's full time (Codex 12-26)
+        local fp = C.findPending
+        if fp and fp.zone == zone then
+            fp.tok = (fp.tok or 0) + 1
+            local tok = fp.tok
+            C_Timer.After(any and 0.2 or FIND_WAIT, function() if C.findPending == fp and fp.tok == tok then fp.go() end end)
+        end
+        -- (by the keepers nobody free on another layer here: ask around as before; never in a fight or a dungeon, Codex 12-26)
+        if not any and not InCombatLockdown() and not IsInInstance() then C:AskOld(zone) end
+        changed()
+    end
+    -- what VoidNet12's zone keepers are told (PART E): zone, our layer's name there, Help others on, and free = solo (a fight
+    -- or a recent hop isn't counted: the hop request itself checks those, and combat flips would re-send presence all day)
+    rawset(_G, "VoidLayerZoneSource", function()
+        -- (Help others is told even with no zone: it's also the switch for keeping, Codex 12-26)
+        if IsInInstance() then return nil, nil, C:HostingOn(), false end
+        local cur, zone = Layer:Here()
+        if not (cur and zone) then return nil, nil, C:HostingOn(), false end
+        return zone, cur, C:HostingOn(), C:HostingOn() and not IsInGroup()
+    end)
 
     function C:AskLeft(zone)
         local t = zone and lastAsk[zone]
@@ -381,6 +450,10 @@ function ns.LayerCoreBuild(owner)
         local out = {}
         for _, a in pairs(census[zone] or {}) do
             if now() - a.t <= LIVE then out[a.pair] = (out[a.pair] or 0) + 1 end
+        end
+        -- the zone keepers' counts (players who told them they're on that layer), when higher
+        for pair, k in pairs(C.kc and C.kc[zone] or {}) do
+            if now() - k.t <= LIVE and k.n > (out[pair] or 0) then out[pair] = k.n end
         end
         return out
     end
@@ -550,8 +623,10 @@ function ns.LayerCoreBuild(owner)
         say(("helping others change layer %s."):format(on and "|cff33ff33on|r: Void players on your layer can ask you for a quick group invite (only while you're solo and out of combat; the group ends on its own)" or "|cffff5555off|r"))
         changed()
     end
-    function C:StayOn() return S().hopStay == true end
-    function C:SetStay(on) S().hopStay = on and true or false; changed() end
+    -- Stay grouped: only when the player ticked it (hopStayMine). Until 12-26 one hop that reverted switched it on for good
+    -- (the user, 12-26: "I don't like the fact that it stays in group"); such an old automatic setting no longer counts.
+    function C:StayOn() return S().hopStay == true and S().hopStayMine == true end
+    function C:SetStay(on) S().hopStay = on and true or false; S().hopStayMine = S().hopStay or nil; changed() end
     function C:PopupsOn() return S().rarePopups ~= false end
     function C:SetPopups(on) S().rarePopups = on and true or false; changed() end
 
@@ -614,22 +689,46 @@ function ns.LayerCoreBuild(owner)
     end
 
     local nextHost
+    -- a player's backend server: the number in its GUID ("Player-6926-...")
+    function C.srvOf(unit)
+        local g = UnitGUID and UnitGUID(unit)
+        return type(g) == "string" and not secret(g) and g:match("^Player%-(%d+)%-") or "?"
+    end
     local function moved()
         lastHop = now()
         -- the host is on the layer you landed on, whatever they reported before (2026-11-10: host said
         -- B, you landed on C, and the window kept listing them on B)
         local c = census[state.zone] and census[state.zone][state.host]
+        -- (for the hop log: how many players the helper said its layer has, before that number is dropped below)
+        local seenWas = c and c.seen
         if c then
             -- its players-seen count was for the layer it reported, not this one (Sol review)
             if c.pair ~= state.pair then c.seen = nil end
             c.pair = state.pair
         end
         say(("you're on |cffffd200%s|r now."):format(C:Label(state.zone, state.pair)))
-        C.hlog("moved", state)
+        -- which backend server each side is on (the number in a player's GUID), logged only: live 12-26 a hop to a helper on
+        -- another server number HELD (LayerSwap, helper 6934, the rogue 6926), so the number isn't what undoes a hop
+        local hs, ms = (GetNumGroupMembers() or 0) == 2 and C.srvOf("party1") or "?", C.srvOf("player")
+        -- + what may undo a hop (live 12-26: every hop through one helper came back): the players the helper said its layer
+        -- has (theirs, or the keepers' count), its level, AFK
+        -- (in a pcall, secret values checked: the log must never break the hop)
+        local okLog = pcall(function()
+            local kc = C.kc and C.kc[state.zone] and C.kc[state.zone][state.pair]
+            local two = (GetNumGroupMembers() or 0) == 2
+            local afk, lvl = two and UnitIsAFK and UnitIsAFK("party1"), two and UnitLevel and UnitLevel("party1")
+            if secret(afk) then afk = nil end
+            if secret(lvl) then lvl = nil end
+            C.hlog("moved", state, ("srv %s me %s seen %s kc %s lvl %s afk %s"):format(hs, ms, tostring(seenWas or "?"),
+                tostring(kc and kc.n or "?"), tostring(lvl or "?"), (afk == true and "yes") or (afk == false and "no") or "?"))
+        end)
+        if not okLog then C.hlog("moved", state, ("srv %s me %s"):format(hs, ms)) end
+        local cross = false
         -- a test always leaves (Sol review); so does Move group: the mover invites the group next
-        if C:StayOn() and not state.test and not (C.gm and C.gm.run and C.gm.run.phase == "hopping") then
+        if (C:StayOn() or cross) and not state.test and not (C.gm and C.gm.run and C.gm.run.phase == "hopping") then
             send(("HS:1:%s"):format(state.nonce), state.host, true)
-            stop("staying in the group so you keep this layer (it lasts up to 15 minutes); leave it when you're done.")
+            stop(cross and "this helper plays on another server: leaving the group would send you back, so you stay grouped to keep this layer (up to 15 minutes). Leave whenever you're done with it."
+                or "staying in the group so you keep this layer (it lasts up to 15 minutes); leave it when you're done.")
             return
         end
         state.phase = "left"
@@ -661,9 +760,12 @@ function ns.LayerCoreBuild(owner)
                 moved()
                 Layer:Adopt(zone, hostPair, "hop")
             elseif state.phase == "left" and pair ~= state.pair then
-                S().hopStay = true
+                -- that helper's hops come back (live 12-26: every snap-back went through one helper; another addon's hop through a
+                -- different one held): not asked again for an hour, so the next hop tries someone else
+                C.badHost = C.badHost or {}
+                if state.host then C.badHost[state.host] = now() end
                 C.hlog("reverted", state)
-                stop("leaving the group sent you back, so from now on a hop keeps you in the group (Stay grouped, in the window).")
+                stop("leaving the group sent you back to your old layer. That helper won't be asked again for an hour: hop again to try another.")
             end
         end
         changed()
@@ -759,7 +861,27 @@ function ns.LayerCoreBuild(owner)
         end
         state.host, state.pair, state.phase, state.extended, state.seenHost, state.hostPair = h.name, h.pair, "asking", nil, nil, nil
         state.nonce = tostring(math.random(100000, 999999))
-        send(("HR:1:%d:%s:%s"):format(state.zone, (rawOf[h.name] and canon(rawOf[h.name]) == state.pair) and rawOf[h.name] or state.pair, state.nonce), h.name, true)
+        local hr = ("HR:1:%d:%s:%s"):format(state.zone, (rawOf[h.name] and canon(rawOf[h.name]) == state.pair) and rawOf[h.name] or state.pair, state.nonce)
+        -- a helper the zone keepers named may not know us (not on its half of the channel, never whispered on the swarm):
+        -- a swarm hello first makes us a first-hand contact it takes the request from (Codex 12-26), then the request
+        local ce = census[state.zone] and census[state.zone][h.name]
+        local v12 = rawget(_G, "VoidNet12Core")
+        if ce and ce.viaKeeper and type(v12) == "table" and v12.on and v12.Send and v12.Spoke then
+            -- always (Codex 12-26: their whispering us doesn't prove they took one from us), then the request once their
+            -- answer to the hello is in (they've heard us first hand by then), at most 4 s later
+            local nonce1, t0 = state.nonce, now()
+            local was = v12.book and v12.book[h.name] and v12.book[h.name].spoke
+            v12:Send(h.name, "H|", 1)
+            local function try()
+                if not (state and state.phase == "asking" and state.nonce == nonce1) then return end
+                local e = v12.book and v12.book[h.name]
+                if (e and e.spoke and e.spoke ~= was and e.spoke >= t0) or now() - t0 >= 4 then send(hr, h.name, true)
+                else C_Timer.After(0.5, try) end
+            end
+            C_Timer.After(0.5, try)
+        else
+            send(hr, h.name, true)
+        end
         local asked1 = h.name
         setTimer(ASK_WAIT, function()
             if state and state.phase == "asking" and state.host == asked1 then
@@ -794,11 +916,13 @@ function ns.LayerCoreBuild(owner)
         if pair == cur then say("you're already on that layer.") return end
         local hosts, used = {}, {}
         local function add(name, p)
-            if name and name ~= me and not used[name] and p ~= cur and (not pair or p == pair) then
+            if name and name ~= me and not used[name] and p ~= cur and (not pair or p == pair)
+                    and not (C.badHost and C.badHost[name] and now() - C.badHost[name] < 3600) then
                 local score = 0
                 if rank then score = rank(p); if not score then return end end
                 used[name] = true
-                hosts[#hosts + 1] = { name = name, pair = p, score = score, n = #hosts }
+                local pen = 0   -- (no server preference: a hop to another server number held, 12-26)
+                hosts[#hosts + 1] = { name = name, pair = p, score = score, n = #hosts, pen = pen }
             end
         end
         -- the rare's finder first, then players who said they host, then other rare finders there
@@ -812,15 +936,28 @@ function ns.LayerCoreBuild(owner)
         pruneRares()
         for _, r in pairs(rares) do if r.zone == zone and r.hp > 0 and not r.test then add(r.origin, r.pair) end end
         -- ranked (fresh camp): best layers first, the order found within a layer kept
-        if rank then table.sort(hosts, function(a, b) if a.score ~= b.score then return a.score < b.score end return a.n < b.n end) end
+        -- ranked (fresh camp) best layers first; always same-server helpers first; the order found kept otherwise
+        table.sort(hosts, function(a, b)
+            if a.pen ~= b.pen then return a.pen < b.pen end
+            if a.score ~= b.score then return a.score < b.score end
+            return a.n < b.n
+        end)
         if #hosts == 0 then
             if not isRetry and self:Ask(zone) then
                 finding = true
                 changed()
-                C_Timer.After(FIND_WAIT, function()
+                -- (the keepers' answer moves it on: C.fromKeepers; this timer is the backstop: 10 s after a keeper ask, else
+                -- the old question's FIND_WAIT)
+                local fp = { zone = zone }
+                fp.go = function()
+                    if C.findPending ~= fp then return end
+                    C.findPending = nil
                     finding = nil
                     C:Start(pair, zone, prefer, true, rank)
-                end)
+                end
+                C.findPending = fp
+                local tok0 = 0
+                C_Timer.After((C.askedKeepers and now() - C.askedKeepers < 1) and 12 or FIND_WAIT, function() if (fp.tok or 0) == tok0 then fp.go() end end)
                 return
             end
             C.hlog(rank and "noFresh" or "noHelper", { zone = zone })
@@ -984,8 +1121,10 @@ function ns.LayerCoreBuild(owner)
         elseif tag == "HR" then
             local zoneS, pair, nonce = msg:match("^HR:1:(%d+):(%d+%-%d+):(%d+)$")
             pair = canon(pair)
-            if not (nonce and validPair(pair)) or not isPeer(who) then return end
-            local function reply(txt) send(("HA:1:%s:%s"):format(nonce, txt), who, true) end
+            -- (a dropped request is logged with why, no names: live 12-26 the mage dropped the rogue's request without a word)
+            if not (nonce and validPair(pair)) then C.hlog("hrDrop", nil, "bad form") return end
+            if not isPeer(who) then C.hlog("hrDrop", nil, "unknown sender") return end
+            local function reply(txt) C.hlog("hrReply", nil, txt); send(("HA:1:%s:%s"):format(nonce, txt), who, true) end
             if not C:HostingOn() then reply("no:off") return end
             if not C:CanHost() then reply("no:busy") return end
             local cur, zone = Layer:Here()

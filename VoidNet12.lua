@@ -3,6 +3,7 @@
 -- tools/cmd/vnet-gossip-sim and research_notes/voidnet-gossip-design.md, running BESIDE today's VoidNet (v11, the
 -- channel network), never touching it.
 --
+-- STAGE 2 (12-26): on for EVERY player on WoW Forever (zone keepers, the user: "Swarm on for everyone: OK"). Stage 1 was:
 -- The user, 12-25: "Whatever you need to do, let's start building it." Stage 1 = on for the founders' characters (and
 -- friends added to VS.FRIENDS) only; everyone else loads this file and does nothing. Stage 2 (everyone, certified
 -- notaries, the ledger, signed counts) comes after stage 1 holds up live.
@@ -29,14 +30,14 @@
 ----------------------------------------------------------------------
 if (select(4, GetBuildInfo()) or 0) >= 100000 then return end   -- WoW Forever only
 local ADDON, ns = ...
-local VERSION = 2   -- (2 = PART D, the ledger, 2026-12-26)
+local VERSION = 3   -- (3 = PART E, zone keepers for layer finding; 2 = PART D, the ledger; both 2026-12-26)
 
 local VS = {}
 ns.VoidNet12 = VS
 VS.PREFIX = "VNET12"
 -- the founders: the user's characters (the same list as VoidNet's VN.FOUNDERS); friends join stage 1 here
 VS.FOUNDERS = {
-    ["Vede Tinkerline"] = true, ["Amorae Tinkerline"] = true, ["Mirathel Tinkerline"] = true, ["Murrath Tinkerline"] = true,
+    ["Vede Tinkerline"] = true, ["Amorae Tinkerline"] = true, ["Mirathel Tinkerline"] = true, ["Murrath Tinkerline"] = true, ["Murrathe Tinkerline"] = true,   -- (Murrathe: the Alliance collector on the laptop, 12-26)
     ["Vedi Tinkerline"] = true, ["Vediathon Tinkerline"] = true, ["Twelve Seventeight"] = true, ["Tinkerline Bankalt"] = true,
     ["Vede Datasets"] = true, ["Death Bobb"] = true, ["Felecia Tinkerline"] = true, ["Shammy Tinkerline"] = true,
     ["Stratosphere Tinkerline"] = true, ["Warden Chai"] = true,
@@ -47,6 +48,7 @@ VS.Sig = ns.VoidSig   -- (_shared/VoidSig.lua, loaded before this file by the TO
 -- LEDGER BEGIN (written by tools/cmd/vledger: the root's PUBLIC key + what it signed; every client checks them)
 VS.ROOT = "By7qSMBMi6DDCONAGUCUv3v8.8"
 VS.GRANTS = {
+    { msg = "VG1|m1|D7njq8CFG7CyCAbkXRCn7sqm.8|20813|21067", sig = "AAACo7KQjCy5owPDJBYS9BAmMsVAdvqKwC1PcQqCXbCjcAwPvCDDgUkfmDcZlYbAoOeGqCO7voYAvYR5pCttDaIBFlMVjD4IZtzCHyb6cDBVfhDB3xI2CBvfIb3CCdd/YDQ5KPYBwd7eRCGEfZGCCjbiUD57fzmBocyXPD28SaACx/Gm5BipVKlAROEbNC7RVVkAZXQy+AeITtxAH4rr7D2lF3w" },
 }
 -- LEDGER END
 
@@ -137,7 +139,10 @@ function VS.Build()
     -- tomb[name] = when we learned they left (our bounce or someone's note); mine[name] = our own bounce (passed on)
     local S = { version = VERSION, book = {}, tomb = {}, mine = {}, whispered = {}, queue = {}, budget = VS.BURST, minute = 0, minuteN = 0 }
     S.me = VS.Me()
-    S.on = (S.me and (VS.FOUNDERS[S.me] or VS.FRIENDS[S.me]) and rawget(_G, "VoidNet12Off") ~= true) and true or false
+    -- STAGE 2 (the user 12-26: "Swarm on for everyone: OK", with the zone keepers): every player on WoW Forever, not just
+    -- the founders. S.founder keeps the founders' own parts (the master key, the test count line, hello every founder).
+    S.founder = (S.me and (VS.FOUNDERS[S.me] or VS.FRIENDS[S.me])) and true or false
+    S.on = (S.me and rawget(_G, "VoidNet12Off") ~= true) and true or false
     VoidNet12DB = type(VoidNet12DB) == "table" and VoidNet12DB or {}
     local db = VoidNet12DB
     db.log = type(db.log) == "table" and db.log or {}
@@ -198,6 +203,8 @@ function VS.Build()
             local m = type(j.msg) == "string" and j.msg:match("^T|(%d+)$")   -- (match gives no value on a miss: tonumber() errors)
             local w = m and tonumber(m)
             if w and S.tokenSent then S.tokenSent[w] = nil end
+            if type(j.msg) == "string" and j.msg:sub(1, 2) == "Z|" then S.presenceDropped = true end   -- (resent after the fight: Codex 12-26)
+            if type(j.msg) == "string" and j.msg:sub(1, 2) == "Y|" then S.askDropped = true end        -- (those asks end cleanly, no keeper blamed)
         end
         wipe(S.queue)
     end
@@ -287,6 +294,11 @@ function VS.Build()
         for k, v in pairs(S.mine) do if t - v > VS.GONE_KEEP then S.mine[k] = nil end end
     end
     function S:BookSize() local n = 0 for _ in pairs(S.book) do n = n + 1 end return n end
+    -- a player who whispered us on this prefix lately (the game proves the sender): the layer engine takes their hop request
+    function S:Spoke(name)
+        local e = type(name) == "string" and S.book[name]
+        return (e and e.spoke and now() - e.spoke < VS.EXPIRE and not gone(name)) and true or false
+    end
     -- fresh first-hand names (connected = VS.LIVE of them)
     function S:Live()
         local n, t = 0, now()
@@ -376,13 +388,18 @@ function VS.Build()
         -- founders / friends today's VoidNet (v11) heard from in the last 10 minutes come first: they're online
         local v11 = rawget(_G, "VoidNetCore")
         local peers = type(v11) == "table" and type(v11.state) == "table" and type(v11.state.peers) == "table" and v11.state.peers
+        -- (stage 2: a regular player also says hello to up to 3 of ANY Void players VoidNet 11 heard in the last 10 minutes:
+        -- they're online and run a Void addon, so the founders aren't everyone's first contact)
+        local recentAny = {}
         if peers then
             for n, at in pairs(peers) do
-                if type(n) == "string" and type(at) == "number" and time() - at < 600 and (VS.FOUNDERS[n] or VS.FRIENDS[n])
-                    and n ~= S.me and not connected(n) and not gone(n) then
-                    hello(n)
+                if type(n) == "string" and type(at) == "number" and time() - at < 600 and n ~= S.me and not connected(n) and not gone(n) then
+                    if S.founder and (VS.FOUNDERS[n] or VS.FRIENDS[n]) then hello(n) else recentAny[#recentAny + 1] = n end   -- (a regular player: founders are just more names, Codex 12-26)
                 end
             end
+        end
+        if not S.founder then
+            for _ = 1, math.min(3, #recentAny) do hello(table.remove(recentAny, math.random(#recentAny))) end
         end
         for n in pairs(VS.FOUNDERS) do
             if n ~= S.me and not connected(n) and not gone(n) and not (peers and type(peers[n]) == "number" and time() - peers[n] < 600) then f[#f + 1] = n end
@@ -397,13 +414,16 @@ function VS.Build()
         -- test); in turn every founder is asked within ~4 tries, and one found offline isn't asked again for 10 min
         -- At login: EVERY founder once (live 12-25: 3 in turn with growing waits left Vede and Death Bobb, the only two
         -- online, unconnected for 30+ min; at most ~13 hidden whispers, paced, once per login; stage 1 only)
-        if why == "login" then
-            for _, n in ipairs(f) do hello(n) end
-        elseif S:Live() == 0 or #s == 0 then
+        if why == "login" and S.founder then
+            for _, n in ipairs(f) do hello(n) end   -- (founders: every founder once, stage 1; regular players never all of them)
+        elseif (S.founder and (S:Live() == 0 or #s == 0)) or (not S.founder and why ~= "login" and S:Live() == 0 and #recentAny == 0) then
+            -- founders: 3 founders a try, in turn (stage 1). A regular player only when cut off from everyone, and ONE
+            -- founder a try (stage 2: thousands of players must never knock on the founders' doors; test 2)
             table.sort(f)
+            local per = S.founder and 3 or 1
             S.fturn = S.fturn or math.random(math.max(#f, 1))
-            for i = 1, math.min(3, #f) do hello(f[(S.fturn + i - 2) % #f + 1]) end
-            S.fturn = S.fturn + 3
+            for i = 1, math.min(per, #f) do hello(f[(S.fturn + i - 2) % #f + 1]) end
+            S.fturn = S.fturn + per
         end
         for _ = 1, math.min(2, #s) do hello(table.remove(s, math.random(#s))) end
     end
@@ -419,8 +439,15 @@ function VS.Build()
         local kind, a, b = msg:match("^(%a)|([^|]*)|?(.*)$")
         if not kind then return end
         if kind == "h" and channel == "GUILD" then
-            -- a guildmate came on: a few of us answer (about 3, whatever the guild size), a moment later
-            if S:Live() < 8 or math.random() < 0.35 then   -- (a small swarm: everyone answers; a big one: about a third)
+            -- a guildmate came on: about 3 of us answer, whatever the guild size (Codex 12-26: stage 2 made ~35% of a big guild
+            -- answer), and a guildmate's hello is answered at most once per 10 minutes
+            S.guildAns = S.guildAns or {}
+            local onlineG = 1
+            if GetNumGuildMembers then local _, o = GetNumGuildMembers(); onlineG = tonumber(o) or 1 end   -- (not "X and X()": one value only)
+            if next(S.guildAns) and math.random() < 0.02 then for k, t in pairs(S.guildAns) do if now() - t > 600 then S.guildAns[k] = nil end end end
+            local answer = not (S.guildAns[from] and now() - S.guildAns[from] < 600) and math.random() < math.min(1, 3 / math.max(onlineG - 1, 1))
+            if answer then
+                S.guildAns[from] = now()
                 C_Timer.After(1 + math.random() * 4, function() S:Send(from, note("L", S:List(from), S:Gone()), 1) end)
             end
             S:Hear(from, true)
@@ -438,6 +465,12 @@ function VS.Build()
             S:Serve(from, a)
         elseif kind == "W" then
             S:Part(from, msg)
+        elseif kind == "Z" then
+            S:PresenceFrom(from, a, b)   -- (PART E: zone keepers)
+        elseif kind == "Y" then
+            S:AskFrom(from, a, b)
+        elseif kind == "A" then
+            S:AnswerFrom(from, a, b)
         elseif kind == "B" then
             S:Forget(from)   -- (a notary back from a dungeon / long fight: it gets everything again)
         elseif kind == "H" then
@@ -662,8 +695,9 @@ function VS.Build()
     -- "T|window" from a player: their token (worked out from THEIR name), current window +-1 only
     function S:TokenFrom(from, ws)
         local w = tonumber(ws)
-        -- stage 1: only founders / friends run this; a token from anyone else is not a Void player's (12-25 review)
-        if not (S.notary and w and w == math.floor(w) and isNotary(from)) then return end
+        -- stage 2 (12-26): every Void player sends one; a token is worked out from the SENDER's name (the game proves it),
+        -- so anyone can only ever count themselves, once a window
+        if not (S.notary and w and w == math.floor(w)) then return end
         local cur = windowOf(serverNow())
         if w < cur - 1 or w > cur + 1 then return end
         addToken(from, w)
@@ -886,6 +920,13 @@ function VS.Build()
         end
         L.cert, L.ban = cert, ban
         S.notary = isNotary(S.me) and true or false
+        -- certified (not a founder): once per account a line saying so and how to stop (the user 12-26: on, with a notice)
+        if S.notary and not (VS.FOUNDERS[S.me] or VS.FRIENDS[S.me]) and not db.keeperNoticed then
+            db.keeperNoticed = true
+            C_Timer.After(8, function()
+                print("|cff00c7ffVoid network|r: thank you! You've shared a lot with other Void players, so your addon now also helps them find a Void player on another layer of their zone (a few short whispers, never in fights or dungeons). To stop, turn off \"Help others change layer\" in your Void addon's settings.")
+            end)
+        end
     end
 
     -- ---- the root's grants (shipped in this file) ----
@@ -972,6 +1013,21 @@ function VS.Build()
             if type(n) == "string" and not seen[n] and #n <= 40 and not n:find("[:;|]") then seen[n] = true; names[#names + 1] = n end
         end
         for n in pairs(VS.FOUNDERS) do add(n) end
+        -- notaries SEEDED FROM HISTORY (the user 12-26: players who shared with us for a month before the trust record
+        -- began, from VoidGather's saved node finders; approved by name): a private file on the founders' PC only
+        -- (VoidDev/NotarySeed.lua, never uploaded). Counted only when made BEFORE the day signed (seed.from < d): an
+        -- edit today counts tomorrow, so a re-sign after a crash today signs the very same list (one-time keys).
+        -- Per name (Codex 12-26: changing seed.from on the day dropped names from a same-day re-sign): a name counts from the
+        -- day after its own `since` (default seed.from) until the day before its `untilDay`; to remove one, set untilDay to
+        -- tomorrow, never delete the line that day. So no edit ever changes the list of the day it's made.
+        local seed = rawget(_G, "VoidNetSeed")
+        if type(seed) == "table" and type(seed.names) == "table" then
+            for _, e in ipairs(seed.names) do
+                local n, since, untilDay = e, tonumber(seed.from), nil
+                if type(e) == "table" then n, since, untilDay = e[1] or e.n, tonumber(e.since) or since, tonumber(e.untilDay) end
+                if since and since < d and not (untilDay and d >= untilDay) then add(n) end
+            end
+        end
         local v11 = rawget(_G, "VoidNetCore")
         local t = type(v11) == "table" and type(v11.state) == "table" and type(v11.state.trust) == "table" and v11.state.trust
         for n, r in pairs(t or {}) do
@@ -1196,6 +1252,357 @@ function VS.Build()
         S:Send(to, "V|" .. S:Heads(), 2)
     end
 
+    -- ---------------- PART E: zone keepers (layer finding, 2026-12-26) ----------------
+    do   -- (its own block: its locals stay out of the rest of VS.Build)
+    -- The user, 12-26: Fresh layer never found the mage standing in Orgrimmar on another layer (the old layer question
+    -- reaches ~50 random players of 244). Every client ranks the ONLINE notaries for a zone by a hash of zone + name (the
+    -- same order everywhere) and uses the first 2 (4 in a capital) as that zone's keepers:
+    --   "Z|zone|pair:free[:srv]" presence (srv = our backend server, the GUID number): after 60 s in a zone, again on a new layer / free change (30 s apart at most
+    --                          every), refreshed every 15 min. Only with Help others on (the layer engine says so); in a
+    --                          capital to 2 of the 4 keepers (picked by our name). free = solo + can bring someone over.
+    --   "Y|zone|nonce"         an ask (Fresh layer, Refresh, Hop there): one keeper, 3 s without an answer = the next
+    --   "A|zone:nonce:i:n|pair~count~name,name;..."   the answer in n parts: per layer how many told us they're there,
+    --                          and up to 5 free ones (freshest first). Replies capped at VS.KEEP_REPLY whispers a minute.
+    -- Measured first (tools/cmd/vkeeper-sim, research_notes/voidnet-zone-keepers-design.md section 11): at 250 online a
+    -- helper was found on 94-97% of asks where one existed (the old question: 55% in the sim, ~1 in 8 live), ~0.24
+    -- whispers a minute per player. A keeper stores what it hears even in a fight; it only answers outside fights and
+    -- dungeons (S:Send refuses there), and the asker walks on.
+    VS.KEEP_K, VS.KEEP_K_CAPITAL = 2, 4
+    VS.CAPITALS = { [1454] = true, [1458] = true, [1456] = true, [1453] = true, [1455] = true, [1457] = true }
+    VS.KEEP_SETTLE  = 60      -- seconds in a zone before the first presence
+    VS.KEEP_REFRESH = 900     -- presence refreshed this often
+    VS.KEEP_LIVE    = 1020    -- a keeper keeps an entry this long (refresh + 2 min)
+    VS.KEEP_GAP     = 30      -- presence at most this often (a layer / free change)
+    VS.KEEP_WAIT    = 3       -- seconds an asker waits for a keeper's first part
+    VS.KEEP_SILENT  = 300     -- a keeper that didn't answer is skipped this long
+    VS.KEEP_REPLY   = 20      -- answer whispers a minute per keeper
+    VS.KEEP_FREE    = 5       -- free players named per layer
+    VS.KEEP_ZONE_MAX, VS.KEEP_ZONES_MAX = 400, 200   -- entries per zone / zones a keeper holds
+    local Z = { dir = {}, where = {}, silent = {}, cache = {}, asks = {}, lastFrom = {}, replyMin = 0, replyN = 0 }
+    S.Z = Z
+    local function validPair(p) return type(p) == "string" and #p <= 20 and p:match("^%d+%-%d+$") ~= nil end
+    local function validZone(z) z = tonumber(z); return z and z > 0 and z < 100000 and z == math.floor(z) and z or nil end
+    -- our backend server (the number in our GUID): told with our presence, so askers can pick a helper on their own server
+    -- (a hop to another server only lasts while grouped, live 12-26)
+    local function mySrv()
+        local g = UnitGUID and UnitGUID("player")
+        local s = type(g) == "string" and not secret(g) and g:match("^Player%-(%d+)%-")
+        return s and tonumber(s) or nil
+    end
+    -- the zone's keepers in our view: online notaries (S:Notaries: in the book, heard lately, + us), ranked for the zone,
+    -- frozen per 5-minute window, less the ones that went silent on us
+    function S:Keepers(zone)
+        local w = windowOf(serverNow())
+        local c = Z.cache[zone]
+        if not (c and c.w == w) then
+            local list = S:Notaries()
+            local key = {}
+            for _, n in ipairs(list) do key[n] = hash(zone .. "|" .. n, 4242) end
+            table.sort(list, function(a, b) if key[a] ~= key[b] then return key[a] > key[b] end return a < b end)
+            c = { w = w, list = list }
+            Z.cache[zone] = c
+        end
+        local k = VS.CAPITALS[zone] and VS.KEEP_K_CAPITAL or VS.KEEP_K
+        local out, skipped = {}, false
+        for i, n in ipairs(c.list) do
+            if #out >= k then break end
+            if n == S.me or not ((Z.silent[n] or -1e9) > now() or gone(n)) then out[#out + 1] = n
+            elseif i <= k then skipped = true end   -- (one of the zone's own top keepers is missing: a stand-in moved up)
+        end
+        return out, skipped
+    end
+    -- where our presence goes: both keepers; in a capital 2 of the 4, picked by our name (each holds about half the city)
+    function S:PresenceTo(zone)
+        local ks = S:Keepers(zone)
+        if #ks == 4 then
+            local i = hash(S.me or "", 77) % 4
+            return { ks[i + 1], ks[(i + 1) % 4 + 1] }
+        end
+        return ks
+    end
+    local function store(from, zone, pair, free, srv)
+        -- one zone per player: a new zone drops the old entry
+        local old = Z.where[from]
+        if old and old ~= zone and Z.dir[old] then Z.dir[old][from] = nil end
+        local zt = Z.dir[zone]
+        if not zt then
+            local nz = 0
+            for _ in pairs(Z.dir) do nz = nz + 1 end
+            if nz >= VS.KEEP_ZONES_MAX then return end
+            zt = {}
+            Z.dir[zone] = zt
+        end
+        if not zt[from] then
+            local n, oldest, ot = 0, nil, nil
+            for k, e in pairs(zt) do n = n + 1; if not ot or e.t < ot then oldest, ot = k, e.t end end
+            if n >= VS.KEEP_ZONE_MAX and oldest then zt[oldest] = nil; if Z.where[oldest] == zone then Z.where[oldest] = nil end end
+        end
+        zt[from] = { pair = pair, free = free, t = now(), srv = srv }
+        Z.where[from] = zone
+    end
+    -- presence from a player (only a notary keeps it); the game proves the sender, so nobody can place someone else
+    function S:PresenceFrom(from, zoneS, rest)
+        if not S.notary or Z.help == false then return end   -- (a keeper with Help others off keeps nothing)
+        local zone = validZone(zoneS)
+        local pair, free, srv = tostring(rest or ""):match("^([%d%-]+):([01]):?(%d*)$")
+        srv = tonumber(srv)
+        if srv and srv > 99999 then srv = nil end
+        if not (zone and validPair(pair)) then return end
+        if Z.lastFrom[from] and now() - Z.lastFrom[from] < 10 then return end   -- (more often than the client sends: flood)
+        Z.lastFrom[from] = now()
+        store(from, zone, pair, free == "1", srv)
+    end
+    -- the answer groups for a zone: { { pair, n, names } } (the asker left out)
+    local function groupsFor(zone, asker)
+        local zt = Z.dir[zone]
+        local by, order = {}, {}
+        for who, e in pairs(zt or {}) do
+            if now() - e.t > VS.KEEP_LIVE then
+                zt[who] = nil
+                if Z.where[who] == zone then Z.where[who] = nil end
+            elseif who ~= asker then
+                local g = by[e.pair]
+                if not g then g = { pair = e.pair, n = 0, free = {}, srv = {} }; by[e.pair] = g; order[#order + 1] = g end
+                g.n = g.n + 1
+                if e.free then g.free[#g.free + 1] = { who, e.t }; g.srv[who] = e.srv end
+            end
+        end
+        table.sort(order, function(a, b) return a.pair < b.pair end)
+        for _, g in ipairs(order) do
+            table.sort(g.free, function(a, b) return a[2] > b[2] end)
+            local names = {}
+            for i = 1, math.min(#g.free, VS.KEEP_FREE) do names[i] = g.free[i][1] end
+            g.names = names
+            g.free = nil
+        end
+        return order
+    end
+    S.ZoneGroups = groupsFor
+    -- an ask from a player: the groups in as few whispers as fit (each <= 255 bytes)
+    function S:AskFrom(from, zoneS, nonce)
+        if not S.notary or Z.help == false or VS.Quiet() then return end
+        -- one ask per player per 20 s (Codex 12-26: one sender could use up the whole reply allowance)
+        Z.askAt = Z.askAt or {}
+        if Z.askAt[from] and now() - Z.askAt[from] < 20 then return end
+        Z.askAt[from] = now()
+        local zone = validZone(zoneS)
+        if not (zone and type(nonce) == "string" and nonce:match("^%d+$") and #nonce <= 9) then return end
+        local m = math.floor(time() / 60)
+        if Z.replyMin ~= m then Z.replyMin, Z.replyN = m, 0 end
+        local parts, cur = {}, {}
+        local head = ("A|%d:%s:%%d:%%d|"):format(zone, nonce)
+        local function size(list) return #head + 6 + #table.concat(list, ";") end
+        for _, g in ipairs(groupsFor(zone, from)) do
+            local named = {}
+            for i, nm in ipairs(g.names) do named[i] = g.srv[nm] and (nm .. "@" .. g.srv[nm]) or nm end   -- (Name@server)
+            local txt = ("%s~%d~%s"):format(g.pair, g.n, table.concat(named, ","))
+            while #txt > 200 and #named > 0 do table.remove(named); txt = ("%s~%d~%s"):format(g.pair, g.n, table.concat(named, ",")) end
+            cur[#cur + 1] = txt
+            if size(cur) > 250 then table.remove(cur); parts[#parts + 1] = cur; cur = { txt } end
+        end
+        parts[#parts + 1] = cur
+        while #parts > 8 do table.remove(parts) end   -- (an asker takes 8 parts at most: Codex 12-26)
+        if Z.replyN + #parts > VS.KEEP_REPLY then return end   -- (over the cap: silent, the asker walks on)
+        Z.replyN = Z.replyN + #parts
+        for i, p in ipairs(parts) do S:Send(from, head:format(i, #parts) .. table.concat(p, ";"), 1) end
+    end
+    local function parseGroups(s)
+        local out = {}
+        for item in tostring(s or ""):gmatch("[^;]+") do
+            local pair, n, names = item:match("^([%d%-]+)~(%d+)~(.*)$")
+            n = tonumber(n)
+            if validPair(pair) and n and n <= 999 then
+                local list, srv = {}, {}
+                for nm in names:gmatch("[^,]+") do
+                    local bare, s = nm:match("^(.-)@(%d+)$")
+                    if bare then nm = bare end
+                    if #nm <= 48 and #list < VS.KEEP_FREE and nm ~= S.me then list[#list + 1] = nm; srv[nm] = tonumber(s) end
+                end
+                out[#out + 1] = { pair = pair, n = n, names = list, srv = srv }
+            end
+        end
+        return out
+    end
+    -- An ask: a.order = keepers to try in turn; in a capital the first two are OPPOSITE in the ranking (1+3 or 2+4).
+    -- Presence goes to two NEIGHBOURS (S:PresenceTo), so every player sits with exactly one of two opposite keepers:
+    -- their two answers together are the whole city, counts added (12-26 test: one keeper held half of Orgrimmar and
+    -- missed the only helper). A keeper that stays silent is replaced by the next; then counts can overlap: the larger is kept.
+    local function finishAsk(nonce, a)
+        Z.asks[nonce] = nil
+        do   -- (diagnostics: what came back, from whom; live 12-26 "nobody free" puzzle)
+            local sm = {}
+            for _, groups in ipairs(a.got) do for _, g in ipairs(groups) do sm[#sm + 1] = ("%s:%d:%d"):format(g.pair, g.n, #g.names) end end
+            S:Log("zask", a.zone .. " " .. table.concat(a.keepers, ","), table.concat(sm, " "))
+        end
+        if not a.cb then return end
+        if #a.got == 0 then pcall(a.cb, nil, nil) return end
+        local sum = a.opposite and #a.got == 2 and not a.swapped   -- (2 keepers of a capital both hold everyone: no adding, Codex 12-26)
+        local by, order, seen = {}, {}, {}
+        for _, groups in ipairs(a.got) do
+            for _, g in ipairs(groups) do
+                local m = by[g.pair]
+                if not m then m = { pair = g.pair, n = 0, names = {}, srv = {} }; by[g.pair] = m; order[#order + 1] = m end
+                for nm, s in pairs(g.srv or {}) do m.srv[nm] = s end
+                m.n = sum and (m.n + g.n) or math.max(m.n, g.n)
+                for _, nm in ipairs(g.names) do
+                    if not seen[nm] and #m.names < 2 * VS.KEEP_FREE then seen[nm] = true; m.names[#m.names + 1] = nm end
+                end
+            end
+        end
+        pcall(a.cb, order, a.keepers)
+    end
+    -- ask keepers until `need` answers are in or on the way; none left and none waiting = done
+    local function stepAsk(nonce, a)
+        local waiting = 0
+        for _ in pairs(a.wait) do waiting = waiting + 1 end
+        while #a.got + waiting < a.need and a.next <= #a.order do
+            local k = a.order[a.next]
+            a.next = a.next + 1
+            if a.next > a.need + 1 then a.swapped = true end   -- (a stand-in for a silent one)
+            if k == S.me then
+                a.got[#a.got + 1] = groupsFor(a.zone, S.me)   -- (we keep this zone ourselves: no whisper)
+                a.keepers[#a.keepers + 1] = k
+            elseif S:Send(k, ("Y|%d|%s"):format(a.zone, nonce), 1) then
+                a.wait[k] = { deadline = now() + VS.KEEP_WAIT + 1, parts = {}, msg = ("Y|%d|%s"):format(a.zone, nonce) }
+                waiting = waiting + 1
+            end
+        end
+        if waiting == 0 and #a.got >= a.need and a.next <= #a.order and not a.extra then
+            local any = false
+            for _, groups in ipairs(a.got) do if #groups > 0 then any = true end end
+            if not any then a.extra, a.need = true, a.need + 1; return stepAsk(nonce, a) end
+        end
+        if waiting == 0 and (#a.got >= a.need or a.next > #a.order) then finishAsk(nonce, a) end
+    end
+    function S:AnswerFrom(from, head, body)
+        local zoneS, nonce, i, n = tostring(head or ""):match("^(%d+):(%d+):(%d+):(%d+)$")
+        local a = nonce and Z.asks[nonce]
+        local w = a and a.wait[from]
+        i, n = tonumber(i), tonumber(n)
+        if not (w and tonumber(zoneS) == a.zone and i and n and n >= 1 and n <= 8 and i >= 1 and i <= n) then return end
+        w.n = n
+        if not w.parts[i] then w.parts[i] = parseGroups(body) end
+        local have = 0
+        for _ in pairs(w.parts) do have = have + 1 end
+        if have < n then w.deadline = now() + VS.KEEP_WAIT; return end   -- (more parts on the way)
+        local all = {}
+        for j = 1, n do for _, g in ipairs(w.parts[j] or {}) do all[#all + 1] = g end end
+        a.wait[from] = nil
+        a.got[#a.got + 1] = all
+        a.keepers[#a.keepers + 1] = from
+        stepAsk(nonce, a)
+    end
+    -- Ask the zone's keepers who's on which layer. cb(groups, keepers) once, groups = { { pair, n, names } }, or
+    -- cb(nil) when no keeper answered. Returns false (cb never called) when there's no keeper to ask: use the old question.
+    function S:ZoneAsk(zone, cb)
+        zone = validZone(zone)
+        if not (S.on and zone) or VS.Quiet() then return false end
+        local ks, skipped = S:Keepers(zone)
+        if #ks == 0 then return false end
+        -- only ourselves and nobody connected (just after a reload): asking ourselves tells nothing (live 12-26)
+        if #ks == 1 and ks[1] == S.me and S:Live() == 0 then return false end
+        local s = hash(S.me or "", 99) % #ks
+        local order = {}
+        if #ks == 4 then
+            for _, j in ipairs({ 0, 2, 1, 3 }) do order[#order + 1] = ks[(s + j) % 4 + 1] end
+        else
+            for j = 0, #ks - 1 do order[#order + 1] = ks[(s + j) % #ks + 1] end
+        end
+        local nonce = tostring(math.random(100000, 999999999))
+        -- need: 2 opposite keepers of a full capital; every keeper in view of a capital that's short of some (a silent one
+        -- splits the halves: test 27b); 1 elsewhere (both keepers hold everyone). Plus, anywhere, an empty answer while a
+        -- keeper is left asks one more (a stand-in may not have the reports yet).
+        -- (a stand-in among a capital's 4 breaks the opposite-pair cover: ask all of them, no adding, Codex 12-26)
+        local opposite = (#ks == 4) and not skipped
+        local need = opposite and 2 or (VS.CAPITALS[zone] and #ks or 1)
+        local a = { zone = zone, cb = cb, order = order, next = 1, need = need, opposite = opposite, wait = {}, got = {}, keepers = {} }
+        Z.asks[nonce] = a
+        stepAsk(nonce, a)
+        return true
+    end
+    -- the clock's part: our presence, and asks that timed out
+    local zs = { zone = nil, since = 0, sent = 0, pair = nil, free = nil }
+    local nextZone = 0
+    function S:ZoneTick()
+        -- a fight dropped queued asks: they end now with no answer (the layer engine asks the old way), no keeper blamed
+        if S.askDropped then
+            S.askDropped = nil
+            for nonce, a in pairs(Z.asks) do
+                local dropped = false
+                for _, w in pairs(a.wait) do
+                    local inQ = false
+                    for _, j in ipairs(S.queue) do if j.msg == w.msg then inQ = true end end
+                    if not inQ then dropped = true end
+                end
+                if dropped then Z.asks[nonce] = nil; if a.cb then pcall(a.cb, nil, nil) end end
+            end
+        end
+        for nonce, a in pairs(Z.asks) do
+            local late = false
+            for k, w in pairs(a.wait) do
+                if now() > w.deadline then
+                    -- still waiting in our own queue (pacing, the minute cap): not the keeper's fault, give it time (Codex 12-26)
+                    local inQ = false
+                    for _, j in ipairs(S.queue) do if j.to == k and j.msg == w.msg then inQ = true end end
+                    if inQ then w.deadline = now() + VS.KEEP_WAIT + 1
+                    else a.wait[k] = nil; Z.silent[k] = now() + VS.KEEP_SILENT; late = true end
+                end
+            end
+            if late then stepAsk(nonce, a) end
+        end
+        if now() < nextZone then return end
+        nextZone = now() + 5
+        if S.presenceDropped then S.presenceDropped = nil; zs.sent = 0 end   -- (a fight dropped our presence: send it again)
+        if now() >= (Z.cleanAt or 0) then
+            -- expired entries, empty zones, the reverse index and old ask times go (Codex 12-26: a sender cycling zones
+            -- could fill the 200-zone cap with empty tables for good)
+            Z.cleanAt = now() + 60
+            for z, zt in pairs(Z.dir) do
+                for who, e in pairs(zt) do if now() - e.t > VS.KEEP_LIVE then zt[who] = nil end end
+                if not next(zt) then Z.dir[z] = nil end
+            end
+            for who, z in pairs(Z.where) do if not (Z.dir[z] and Z.dir[z][who]) then Z.where[who] = nil end end
+            for who, t in pairs(Z.askAt or {}) do if now() - t > 60 then Z.askAt[who] = nil end end
+        end
+        for n, t in pairs(Z.silent) do if t < now() then Z.silent[n] = nil end end
+        for n, t in pairs(Z.lastFrom) do if now() - t > 60 then Z.lastFrom[n] = nil end end
+        -- what the layer engine says: zone, our layer's name there, Help others on, free right now
+        local src = rawget(_G, "VoidLayerZoneSource")
+        local ok, zone, pair, help, free = false, nil, nil, nil, nil
+        if type(src) == "function" then ok, zone, pair, help, free = pcall(src) end
+        -- (Help others: also the switch for keeping, the user 12-26; read whatever the zone: Codex 12-26)
+        if ok and help ~= nil then Z.help = help and true or false end
+        zone = ok and validZone(zone) or nil
+        if zone ~= zs.zone then zs.zone, zs.since, zs.sent, zs.pair, zs.free = zone, now(), 0, nil, nil end
+        -- Help others turned back on: tell the keepers again now (it waited for the 15-minute refresh, test 27b)
+        if zone and help and zs.helpWas == false then zs.sent = 0 end
+        if zone then zs.helpWas = help and true or false end
+        if not (zone and validPair(pair) and help) or now() - zs.since < VS.KEEP_SETTLE then return end
+        free = free and true or false
+        -- (keepers that showed up since the last one count as a change too: just after a reload we only know ourselves,
+        -- live 12-26, and the others would wait 15 minutes for us)
+        local to = S:PresenceTo(zone)
+        local toS = table.concat(to, ",")
+        local due = zs.sent == 0 or now() - zs.sent >= VS.KEEP_REFRESH
+            or ((pair ~= zs.pair or free ~= zs.free or toS ~= zs.to) and now() - zs.sent >= VS.KEEP_GAP)
+        if not due then return end
+        zs.sent, zs.pair, zs.free, zs.to = now(), pair, free, toS
+        local srv = mySrv()
+        S:Log("zpres", ("%d %s %d %s"):format(zone, pair, free and 1 or 0, tostring(srv)), toS)
+        for _, k in ipairs(to) do
+            if k == S.me then store(S.me, zone, pair, free, srv)
+            else S:Send(k, ("Z|%d|%s:%d%s"):format(zone, pair, free and 1 or 0, srv and (":" .. srv) or ""), 2) end
+        end
+    end
+    function S:ZoneLine()
+        local n, z = 0, 0
+        for _, zt in pairs(Z.dir) do z = z + 1; for _ in pairs(zt) do n = n + 1 end end
+        local zone = zs.zone
+        local ks = zone and S:Keepers(zone) or {}
+        return ("zone keepers: this zone's %d (%s); holding %d players in %d zones"):format(#ks, table.concat(ks, ", "), n, z)
+    end
+    end   -- (PART E)
+
     -- ---------------- the clock ----------------
     local nextGossip = now() + math.random() * VS.GOSSIP_EVERY
     local wasQuiet = true
@@ -1224,7 +1631,7 @@ function VS.Build()
     function S:Tick(dt)
         if not S.on then return end
         flushMinute()
-        if now() >= nextShow then nextShow = now() + 10; pcall(S.ShowCount, S) end
+        if S.founder and now() >= nextShow then nextShow = now() + 10; pcall(S.ShowCount, S) end   -- (the test line: founders only)
         local q = VS.Quiet()
         if q then
             if not wasQuiet then S.quietSince = now() end
@@ -1238,6 +1645,7 @@ function VS.Build()
         end
         if now() < (S.settleUntil or 0) then return end
         pump(dt)
+        pcall(S.ZoneTick, S)   -- (PART E: presence + ask timeouts; out of fights, dungeons and the settle time)
         if S.settleUntil then
             -- settled after a fight / dungeon / loading screen (or the login): find the swarm again if the book went stale
             S.settleUntil = nil
@@ -1275,10 +1683,11 @@ function VS.Build()
         local tombs = 0
         for _ in pairs(S.tomb) do tombs = tombs + 1 end
         return {
-            ("VoidNet12 v%d (stage 1): %s, me %s"):format(VERSION, S.on and "ON" or "off (not a founder / friend)", tostring(S.me)),
+            ("VoidNet12 v%d (stage 2): %s, me %s%s"):format(VERSION, S.on and "ON" or "off", tostring(S.me), S.founder and " (founder)" or ""),
             ("book %d names, %d fresh first-hand, %d gone; queue %d, sent this minute %d"):format(S:BookSize(), S:Live(), tombs, #S.queue, S.minuteN),
             ("count: %s (notary: %s, %d online)"):format(S:Count() and tostring(S:Count().n) or "none yet", S.notary and "yes" or "no", #S:Notaries()),
             S:LedgerLine(),
+            S:ZoneLine(),
         }
     end
     return S
