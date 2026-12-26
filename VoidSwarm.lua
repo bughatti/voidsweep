@@ -112,20 +112,37 @@ end
 -- does a player we already trust (VoidNet) back this value too?
 -- each giver of a value is credited once for it (Codex Astra 12-24: every new agreeing alt re-credited the earlier
 -- givers, a fresh day each time, without a new report)
+-- who a voter ID belongs to (the ID is a salted hash of the sender, for privacy in what is saved): the sender's name,
+-- learned when their message arrives, kept in memory only for this session. VoidNet 11's trust record needs NAMES:
+-- credited by ID it could never certify anyone (the user 12-26: notaries must grow as people become trusted).
+local nameOf, nameN = {}, 0
+function S.NoteHolder(holder, name)
+    if type(holder) ~= "string" or type(name) ~= "string" or name == "" or nameOf[holder] == name then return end
+    local had = nameOf[holder]
+    if had == false then return end
+    -- two senders behind one ID: ambiguous for good, credits nobody (Codex Sol 12-26: the second took over the first's
+    -- votes); at the cap new IDs are refused, the ones we know are kept
+    if had then nameOf[holder] = false; return end
+    if nameN >= 5000 then return end
+    nameN = nameN + 1
+    nameOf[holder] = name
+end
+-- the name behind an ID, or nil (unknown / ambiguous: no credit, no trust)
+local function who(h) local n = nameOf[h]; return type(n) == "string" and n or nil end
 local creditedFor = setmetatable({}, { __mode = "k" })
 local function creditAll(x)
     if not (x and x.h) then return end
     local done = creditedFor[x]
     if not done then done = {}; creditedFor[x] = done end
     for h in pairs(x.h) do
-        if not done[h] then done[h] = true; credit(h) end
+        if not done[h] then done[h] = true; local n = who(h); if n then credit(n) end end   -- (by name; an unknown ID earns nothing)
     end
 end
 local function trustedIn(x)
     local c = rawget(_G, "VoidNetCore")
     if not (c and c.Trusted and x and x.h) then return false end
     for h in pairs(x.h) do
-        local ok, t = pcall(c.Trusted, c, h)
+        local ok, t = pcall(c.Trusted, c, who(h))
         if ok and t then return true end
     end
     return false
@@ -630,6 +647,7 @@ function Net:OnMessage(msg, sender)
     if not window(self.senders, sender, now, SENDER_MAX) then self.stats.dropped = self.stats.dropped + 1 return end
     self.stats.got = self.stats.got + 1
     local holder = self.io.hash and self.io.hash(sender) or tostring(hash(sender))
+    S.NoteHolder(holder, base(sender))   -- (the name behind the ID, this session only: the trust record credits names)
 
     -- "do you speak the swarm?" -> "yes, these kinds" (once per player per PROBE_AGAIN)
     if msg == "ZP" .. PROTO then

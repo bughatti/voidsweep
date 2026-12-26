@@ -612,6 +612,8 @@ local function voter(sender)
     local fn = n and n.io and n.io.hash
     if fn and VoidSweepDB then hashVoters(fn) end
     local h = fn and fn(sender)
+    -- (the name behind the ID, this session only: the swarm's contribution credit goes by name, 12-26)
+    if h and VoidSwarm.NoteHolder and type(sender) == "string" then VoidSwarm.NoteHolder(tostring(h), (sender:match("^([^%-]+)") or sender)) end
     return h and ("#" .. h) or sender, h
 end
 Sync.HashVoters = hashVoters   -- (tools/cmd/vsweep-sync-test)

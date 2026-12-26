@@ -49,6 +49,7 @@ VS.Sig = ns.VoidSig   -- (_shared/VoidSig.lua, loaded before this file by the TO
 VS.ROOT = "By7qSMBMi6DDCONAGUCUv3v8.8"
 VS.GRANTS = {
     { msg = "VG1|m1|D7njq8CFG7CyCAbkXRCn7sqm.8|20813|21067", sig = "AAACo7KQjCy5owPDJBYS9BAmMsVAdvqKwC1PcQqCXbCjcAwPvCDDgUkfmDcZlYbAoOeGqCO7voYAvYR5pCttDaIBFlMVjD4IZtzCHyb6cDBVfhDB3xI2CBvfIb3CCdd/YDQ5KPYBwd7eRCGEfZGCCjbiUD57fzmBocyXPD28SaACx/Gm5BipVKlAROEbNC7RVVkAZXQy+AeITtxAH4rr7D2lF3w" },
+    { msg = "VG1|m2|D486urAI/J9vCi5lLwCYtnMC.8|20813|21067", sig = "AABDZsKR9AzmnjqBKNlF5CDPDkzAcm284CRPv1QAjxhb8A/C2+/BdSO1nBaLxtzAk0d/2CcO31OBttbZADm8h3HCkmgeGCHqc8gCGlzmfAxS2vSDFDQPcD3z3OlBjbEEnCiMB1EBwd7eRCGEfZGCCjbiUD57fzmBocyXPD28SaACx/Gm5BipVKlAROEbNC7RVVkAZXQy+AeITtxAH4rr7D2lF3w" },
 }
 -- LEDGER END
 
@@ -1055,18 +1056,29 @@ function VS.Build()
         -- Per name (Codex 12-26: changing seed.from on the day dropped names from a same-day re-sign): a name counts from the
         -- day after its own `since` (default seed.from) until the day before its `untilDay`; to remove one, set untilDay to
         -- tomorrow, never delete the line that day. So no edit ever changes the list of the day it's made.
+        -- each faction its own list (whispers never cross factions, the user 12-26: Murrathe checks in for the Alliance):
+        -- seed.names = Horde, seed.alliance = { from = .., names = { .. } }
         local seed = rawget(_G, "VoidNetSeed")
+        local faction = UnitFactionGroup and UnitFactionGroup("player")
+        if type(seed) == "table" and faction == "Alliance" then seed = type(seed.alliance) == "table" and seed.alliance or nil end
         if type(seed) == "table" and type(seed.names) == "table" then
             for _, e in ipairs(seed.names) do
                 local n, since, untilDay = e, tonumber(seed.from), nil
                 if type(e) == "table" then n, since, untilDay = e[1] or e.n, tonumber(e.since) or since, tonumber(e.untilDay) end
-                if since and since < d and not (untilDay and d >= untilDay) then add(n) end
+                -- (60 days after its seed a name stays only while still contributing: active in the last 30 days, as of
+                -- yesterday; the user 12-26: "I don't want to rely on these 8 notary people")
+                local tr = (rawget(_G, "VoidNetCore") or {}).state
+                tr = type(tr) == "table" and type(tr.trust) == "table" and tr.trust[n]
+                local lastY = type(tr) == "table" and tonumber(tr[tonumber(tr.l) == d and "p" or "l"]) or nil   -- (no p: nil, never today)
+                local active = since and (d - since <= 60 or (lastY and d - lastY <= 30))
+                if since and since < d and not (untilDay and d >= untilDay) and active then add(n) end
             end
         end
         local v11 = rawget(_G, "VoidNetCore")
         local t = type(v11) == "table" and type(v11.state) == "table" and type(v11.state.trust) == "table" and v11.state.trust
         for n, r in pairs(t or {}) do
-            if type(r) == "table" then
+            -- (names only: records from before 12-26 were kept under 6-character codes that name nobody)
+            if type(r) == "table" and type(n) == "string" and not (#n == 6 and n:match("^[0-9a-f]+$")) then
                 local f, days, last = tonumber(r.f), tonumber(r.d) or 0, tonumber(r.l)
                 if last == d then days = days - 1 end
                 if f and (d - 1) - f >= VS.TRUST_DAYS and days >= VS.TRUST_MIN then add(n) end

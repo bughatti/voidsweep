@@ -402,10 +402,16 @@ function VN.BuildCore()
                 -- the trust record (first day: the earliest; days and last day: the most), our own, random channels seen
                 local function mergeRec(a, b)
                     if type(b) ~= "table" then return a end
-                    if type(a) ~= "table" then return { f = b.f, d = b.d, l = b.l } end
+                    if type(a) ~= "table" then return { f = b.f, d = b.d, l = b.l, p = b.p } end
                     a.f = math.min(tonumber(a.f) or math.huge, tonumber(b.f) or math.huge)
                     a.d = math.max(tonumber(a.d) or 0, tonumber(b.d) or 0)
-                    a.l = math.max(tonumber(a.l) or 0, tonumber(b.l) or 0)
+                    -- l / p = the two latest DIFFERENT active days of both copies (Codex Sol 12-26: p was dropped on load,
+                    -- so a reload could change a check-in's list within the day)
+                    local days = {}
+                    for _, v in ipairs({ tonumber(a.l), tonumber(a.p), tonumber(b.l), tonumber(b.p) }) do days[#days + 1] = v end
+                    table.sort(days, function(x, y) return x > y end)
+                    a.l, a.p = days[1], nil
+                    for i = 2, #days do if days[i] ~= a.l then a.p = days[i]; break end end
                     return a
                 end
                 if type(saved.trust) == "table" then
@@ -1092,7 +1098,9 @@ function VN.BuildCore()
         local today = Net.Day()
         local r = t[name] or { f = today, d = 0 }
         t[name] = r
-        if r.l ~= today then r.d, r.l = (r.d or 0) + 1, today end
+        -- p = the active day before the last: a check-in reads the record as of yesterday (r.l == today -> r.p), so a
+        -- re-sign on the same day signs the very same list (one-time keys, VoidNet12 S:CertList)
+        if r.l ~= today then r.d, r.p, r.l = (r.d or 0) + 1, r.l, today end
     end
     -- we shared data of our own today (our own record: may we lead?)
     function C:SharedData()
