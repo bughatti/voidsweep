@@ -1,5 +1,8 @@
 # VoidSweep Changelog
 
+## 0.2.67 — 2026-12-26
+- **WoW Forever: everything you share now also travels over the Void swarm,** not only the shared channel: herb, ore and skinning spots, quest and dungeon finds, rares, layers and the rest. The swarm has no size limit and no channel a griefer can take over, so sharing keeps working as more players join. Each kind of data only goes to players who share that kind (quest data never reaches someone without a quest addon), and a spot still only counts once several different players report it.
+
 ## 0.2.66 — 2026-12-26
 - **WoW Forever: layer hops between Void players work much better.** Your addon carries the Void layer engine, which now finds helpers through each zone's *keepers*: a few long-time Void players who know which Void players are on which layer. With Help others change layer on (as before), you're one of the players others can find.
 - **The next Void network now runs for everyone,** beside the current one: a few short whispers a minute, never in fights, dungeons, raids or battlegrounds.

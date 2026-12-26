@@ -287,6 +287,7 @@ function VS.Build()
     end
     function S:Expire()
         local t = now()
+        for k, e in pairs(S.kindsOf or {}) do if not S.book[k] and t - e.t > VS.EXPIRE then S.kindsOf[k] = nil end end
         for k, v in pairs(S.book) do
             if t - v.heard > VS.EXPIRE or (not v.first and t - v.heard > VS.EXPIRE2) then S.book[k] = nil end
         end
@@ -332,9 +333,41 @@ function VS.Build()
         return c[math.random(#c)]
     end
     -- a note: "G|name;name;...|gone;gone" (names have spaces: ';' separates), cut to fit 255
+    -- WHAT WE SHARE (the user 12-26: "we don't want somebody ... sending quest data ... flooding people that don't have the
+    -- void quest add-on"): one letter per Void message type this PC runs (VoidNet facades' prefixes), first in every note
+    -- and hello as "#LGQ". Every addon then picks swarm contacts only among those who share ITS type (VoidNet.lua).
+    VS.KIND_OF = { VLAYER = "L", VGATHER = "G", VBNTY = "H", VQUEST = "Q", VSWEEP = "S", VCraftN = "C" }
+    S.kindsOf = {}   -- [name] = { k = "LGQ", t = GetTime() }
+    local kindsAt, kindsMine = -1e9, ""
+    function S:MyKinds()
+        if now() - kindsAt < 60 then return kindsMine end
+        kindsAt = now()
+        local set, v11 = {}, rawget(_G, "VoidNetCore")
+        for _, f in ipairs(type(v11) == "table" and type(v11.facades) == "table" and v11.facades or {}) do
+            local l = type(f) == "table" and VS.KIND_OF[f.prefix]
+            if l then set[l] = true end
+        end
+        local out = {}
+        for _, l in ipairs({ "L", "G", "H", "Q", "S", "C" }) do if set[l] then out[#out + 1] = l end end
+        kindsMine = table.concat(out)
+        return kindsMine
+    end
+    function S:Handles(name, letter)
+        local e = S.kindsOf[name]
+        return e and e.k:find(letter, 1, true) and true or false
+    end
+    local function noteKinds(from, item)
+        local k = type(item) == "string" and item:match("^#(%u+)$")
+        if not k or #k > 12 then return false end
+        S.kindsOf[from] = { k = k, t = now() }
+        return true
+    end
+    S.NoteKinds = noteKinds
     local function note(kind, names, gone)
-        local m = kind .. "|" .. table.concat(names, ";") .. "|" .. table.concat(gone, ";")
-        while #m > 255 and #names > 0 do table.remove(names); m = kind .. "|" .. table.concat(names, ";") .. "|" .. table.concat(gone, ";") end
+        local tag = "#" .. S:MyKinds()
+        local function build() return kind .. "|" .. tag .. (#names > 0 and (";" .. table.concat(names, ";")) or "") .. "|" .. table.concat(gone, ";") end
+        local m = build()
+        while #m > 255 and #names > 0 do table.remove(names); m = build() end
         return m
     end
     local function names(s)
@@ -371,7 +404,7 @@ function VS.Build()
         local function hello(n)
             if asked[n] or n == S.me or (S.whispered[n] and now() - S.whispered[n] < 30) then return false end
             asked[n] = true
-            return S:Send(n, "H|", 2)
+            return S:Send(n, "H|#" .. S:MyKinds(), 2)
         end
         if type(sv) == "table" and type(sv.names) == "table" and time() - (sv.t or 0) <= VS.SAVE_KEEP then
             for _, n in ipairs(sv.names) do if type(n) == "string" then S:Hear(n, false, now() - 120) end end
@@ -474,10 +507,12 @@ function VS.Build()
         elseif kind == "B" then
             S:Forget(from)   -- (a notary back from a dungeon / long fight: it gets everything again)
         elseif kind == "H" then
+            noteKinds(from, a)   -- (a hello says what it shares: "H|#LGQ")
             S:Forget(from)
             S:Send(from, note("L", S:List(from), S:Gone()), 1)
         elseif kind == "L" or kind == "G" then
-            for _, n in ipairs(names(a)) do S:Hear(n, false, now() - 30) end
+            -- the "#LGQ" first: what the sender shares, never a name
+            for _, n in ipairs(names(a)) do if not noteKinds(from, n) and n:sub(1, 1) ~= "#" then S:Hear(n, false, now() - 30) end end
             for _, item in ipairs(names(b)) do
                 -- someone's whisper bounced off g `ago` seconds ago: used here (not passed on, see S:Gone), unless g
                 -- whispered us since then

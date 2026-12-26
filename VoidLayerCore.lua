@@ -871,7 +871,7 @@ function ns.LayerCoreBuild(owner)
             -- answer to the hello is in (they've heard us first hand by then), at most 4 s later
             local nonce1, t0 = state.nonce, now()
             local was = v12.book and v12.book[h.name] and v12.book[h.name].spoke
-            v12:Send(h.name, "H|", 1)
+            v12:Send(h.name, "H|#" .. (v12.MyKinds and v12:MyKinds() or ""), 1)
             local function try()
                 if not (state and state.phase == "asking" and state.nonce == nonce1) then return end
                 local e = v12.book and v12.book[h.name]

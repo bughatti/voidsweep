@@ -196,6 +196,23 @@ local function hideFromChat(name)
 end
 
 local function validName(n) return type(n) == "string" and n ~= "" and #n <= 48 and not n:find("[|:\n]") and not secret(n) end
+-- THE SWARM (VoidNet12, on for every player since 12-26): Void players it heard from first hand lately. Every Void addon's
+-- data goes to them too, not only to channel members (the user 12-26: "I need all data from all the old channel add-ons
+-- to go over VoidNet"). The channel stays beside it for older versions, and retires once they've updated.
+local function swarm() local s = rawget(_G, "VoidNet12Core"); return (type(s) == "table" and s.on and type(s.book) == "table") and s or nil end
+local function swarmSpoke(name) local s = swarm(); return s and s.Spoke and s:Spoke(name) or false end
+-- letter = the sharer's message type ("Q" quest, "G" gather ...): only contacts that said they share it (their "#LGQ"
+-- tag), so quest data never goes to someone without a quest addon (the user 12-26); nil = every live contact (counts)
+local KIND_OF = { VLAYER = "L", VGATHER = "G", VBNTY = "H", VQUEST = "Q", VSWEEP = "S", VCraftN = "C" }
+local function swarmNames(letter)
+    local s, out = swarm(), {}
+    if not s then return out end
+    for n in pairs(s.book) do
+        if swarmSpoke(n) and validName(n) and (not letter or (s.Handles and s:Handles(n, letter))) then out[#out + 1] = n end
+    end
+    return out
+end
+VN.SwarmNames = swarmNames
 
 -- a player's half of the network: from the name alone, the same on every client
 local function shardOf(name)
@@ -2365,7 +2382,13 @@ function Obj:Heard(name)
     if not member and self.legacy and self:LegacyKept() then
         for _, n in ipairs(self.legacy.roster or {}) do if n == name then member = true break end end
     end
-    if not member then return nil end   -- not on our lists: the addon's own sender check decides
+    if not member then
+        -- a Void player the swarm heard from first hand: their DATA counts like a member's (it runs this addon, true =
+        -- the addon takes the message), but they never become a trusted peer: hostile reports, owner checks and the
+        -- channel guard stay with channel members (Codex Astra 12-26: three swarm-only names could mark a victim)
+        if swarmSpoke(name) then self.heard[name] = GetTime(); return true end
+        return nil   -- not on our lists: the addon's own sender check decides
+    end
     self.heard[name] = GetTime()
     self.core:Peer(name, true)
     return true
@@ -2382,6 +2405,7 @@ function Obj:Merge()
     end
     if self.legacy and self:LegacyKept() then add(self.legacy.roster) end
     add(core.main.roster)
+    add(swarmNames(KIND_OF[self.prefix] or "?"))   -- (the swarm's contacts that share THIS addon's data, 12-26)
     return out
 end
 
@@ -2402,6 +2426,7 @@ function Obj:Pick(k)
     for _, n in ipairs(self:Merge()) do consider(n) end
     -- sharing without the channel: Void players heard in the last hour can still be sent to
     for _, n in ipairs(self.core:FreshList()) do consider(n) end
+    -- the swarm's live contacts: data reaches them with no channel at all (12-26)
     -- the other half's players we were told of (we can't read that list): sharing crosses over
     for _, n in ipairs(self.core:VouchedList()) do consider(n) end
     -- heard lately but outside the window read this time: still online, still a user
@@ -2496,6 +2521,13 @@ function Obj:Void()
         floor = math.max(floor, (tonumber(ls.n) or 0) + core:OtherCount())
     end
     add(core:FreshList())
+    -- the swarm: its live contacts, and its own count of the Void players out in the world (12-26), when higher
+    local sw = swarm()
+    if sw then
+        add(swarmNames())
+        local okC, c = pcall(function() return sw.Count and sw:Count() end)
+        if okC and type(c) == "table" and tonumber(c.n) then floor = math.max(floor, tonumber(c.n)); known = true end
+    end
     if not known and n == 0 then return nil end
     return math.max(n, floor)
 end
