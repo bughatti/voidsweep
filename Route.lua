@@ -17,8 +17,10 @@
 --     -> true | false, reason
 --   ns.Route:Clear()   -- removes the pin only if it's ours
 --   ns.Route:Hop(map, x, y)  -- the portal to pin instead (for addons that place their own pins)
+--   opts.owner (VoidMap Way.lua): which part asked; only VoidMap reads it. opts.noGPS: never hand it to VoidGPS
 --   ns.Route.WorldOf(mapID, x, y)   -- the world (instance) a map point is in
 ----------------------------------------------------------------------
+if (select(2, ...) or {}).routeOff then return end   -- the carrier says nothing here routes (VoidBags Parts.lua: Professions off)
 local _, ns = ...
 local Route = {}
 ns.Route = Route
@@ -91,10 +93,28 @@ local function inZone(map, zone)
     end
     return false
 end
+-- WoW Forever inside VoidMap: the GPS's full zeppelin list (VoidMap/GPS/Places.lua ns.ZEPPELINS, x / y x100) when the GPS
+-- part has loaded it, so VoidMap keeps ONE copy (merge stage 4, 12-26); the hand list above stays for addons without it.
+local gpsPortals
+local function portals()
+    local G = (select(4, GetBuildInfo()) or 0) < 100000 and rawget(ns, "GPS")
+    local Z = type(G) == "table" and rawget(G, "ZEPPELINS")
+    if type(Z) ~= "table" or #Z == 0 then return PORTALS end
+    if not gpsPortals then
+        gpsPortals = {}
+        for _, z in ipairs(Z) do
+            local mi = C_Map.GetMapInfo(z[2])
+            gpsPortals[#gpsPortals + 1] = { map = z[2], x = z[3] / 100, y = z[4] / 100, toMap = z[6],
+                faction = (z[10] == "H" and "Horde") or (z[10] == "A" and "Alliance") or nil,
+                name = "zeppelin to " .. tostring(z[9]), zone = mi and mi.name or "" }
+        end
+    end
+    return gpsPortals
+end
 local function firstHop(from, to, targetMap)
     local faction = UnitFactionGroup("player")
     local edges = {}
-    for _, p in ipairs(PORTALS) do
+    for _, p in ipairs(portals()) do
         if not p.faction or p.faction == faction then
             local a, b = worldOf(p.map, p.x / 100, p.y / 100), worldOf(p.toMap)
             if a and b and a ~= b then
@@ -167,6 +187,8 @@ local function watch()
 end
 
 local function pin(map, x, y, opts)
+    -- VoidMap (Way.lua, 2026-12-26): note who asks, before the game's waypoint events fire inside SetUserWaypoint
+    if ns.Way and ns.Way.Mark then ns.Way:Mark(opts.owner or "route", map, x, y, true) end
     settingOurs = true
     local ok, err = pcall(C_Map.SetUserWaypoint, UiMapPoint.CreateFromCoordinates(map, x, y))
     settingOurs = false
@@ -190,14 +212,14 @@ function Route:Go(t, opts)
         local hop = firstHop(here, there, t.map)
         if hop and C_Map.CanSetUserWaypointOnMap(hop.map) then
             state.route = { target = t, opts = opts }
-            pin(hop.map, hop.x / 100, hop.y / 100, { say = opts.say })   -- portals: default distance
+            pin(hop.map, hop.x / 100, hop.y / 100, { say = opts.say, owner = opts.owner })   -- portals: default distance
             if say then say(("%s is in another part of the world: first the %s (%s), then the arrow moves on."):format(
                 t.name or "That", hop.name, hop.zone)) end
             return true
         end
         -- no way we know: VoidGPS knows flight paths and every boat you've ridden
         local GPS = _G.VoidGPS
-        if not hop and GPS and GPS.RouteTo and (select(4, GetBuildInfo()) or 0) < 100000   -- Forever only (Sol)
+        if not hop and not opts.noGPS and GPS and GPS.RouteTo and (select(4, GetBuildInfo()) or 0) < 100000   -- Forever only (Sol); noGPS: VoidMap Way.lua already tried it
            and GPS:RouteTo({ name = t.name or "target", sub = t.zone, map = t.map, x = t.x, y = t.y }) then
             if say then say(("%s is in another part of the world: VoidGPS shows the way."):format(t.name or "That")) end
             return true

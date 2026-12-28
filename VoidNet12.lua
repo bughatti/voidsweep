@@ -29,6 +29,7 @@
 -- the one core (_G.VoidNet12Core) for every addon on this PC.
 ----------------------------------------------------------------------
 if (select(4, GetBuildInfo()) or 0) >= 100000 then return end   -- WoW Forever only
+if (select(2, ...) or {}).netOff then return end   -- the addon carrying it says nothing here uses the network (VoidMap Dungeon/Gate.lua; VoidBags Parts.lua: VoidCraft off)
 local ADDON, ns = ...
 local VERSION = 3   -- (3 = PART E, zone keepers for layer finding; 2 = PART D, the ledger; both 2026-12-26)
 

@@ -473,6 +473,13 @@ local function buildPop()
     f:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = VoidPX() })
     f:SetBackdropColor(0.04, 0.04, 0.07, 0.9)
     f:SetBackdropBorderColor(1, 0.55, 0.1, 0.8)
+    -- Ctrl + Alt + mouse wheel resizes it (12-27): before its saved spot, so that lands where it was
+    if VS.MoveSize then
+        VS.MoveSize(f, { db = function() return db() end, key = "fireAlert", onSized = function(self)
+            local pt, _, rel, x, y = self:GetPoint()
+            db().firePopPos = { pt, rel, x, y }
+        end })
+    end
     local p = db().firePopPos
     if p then f:SetPoint(p[1], UIParent, p[2], p[3], p[4]) else f:SetPoint("TOP", UIParent, "TOP", 0, -190) end
     f:SetMovable(true)

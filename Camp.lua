@@ -370,6 +370,13 @@ local function build()
     f:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = VoidPX() })
     f:SetBackdropColor(0.04, 0.04, 0.07, 0.9)
     f:SetBackdropBorderColor(A[1], A[2], A[3], 0.6)
+    -- Ctrl + Alt + mouse wheel resizes it (12-27): before its saved spot, so that lands where it was
+    if VS.MoveSize then
+        VS.MoveSize(f, { db = function() return db() end, key = "campBox", onSized = function(self)
+            local pt, _, rel, x, y = self:GetPoint()
+            db().campPos = { pt, rel, x, y }
+        end })
+    end
     local p = db().campPos
     if p then f:SetPoint(p[1], UIParent, p[2], p[3], p[4]) else f:SetPoint("TOP", UIParent, "TOP", 0, -260) end
     f:SetMovable(true)

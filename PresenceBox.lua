@@ -53,6 +53,7 @@ if not _G.__VoidBorderHook2 and hooksecurefunc and NineSliceUtil and NineSliceUt
         end
     end)
 end
+local _, pbNS = ...   -- the host addon's namespace: its VoidMove (ns.MoveSize), for Ctrl + Alt + wheel (12-27)
 if _G.VoidPresence then return end
 
 local P = { lines = {}, listeners = {} }   -- lines: addon -> { label, count, capped, known }
@@ -119,6 +120,15 @@ local function build()
     f:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = VoidPX() })
     f:SetBackdropColor(0.05, 0.05, 0.08, 0.8)
     f:SetBackdropBorderColor(A[1], A[2], A[3], 0.45)
+    -- Ctrl + Alt + mouse wheel resizes it (12-27): before its saved spot, so that lands where it was; the spot and the
+    -- size go in the shared table with a fresh stamp, so the newest copy wins as with a drag
+    if pbNS and pbNS.MoveSize then
+        pbNS.MoveSize(f, { db = db, key = "box", onSized = function(self)
+            local pt, _, rel, x, y = self:GetPoint()
+            db().pos = { pt, rel, x, y }
+            changed()
+        end })
+    end
     local p = db().pos
     if p then f:SetPoint(p[1], UIParent, p[2], p[3], p[4]) else f:SetPoint("TOP", UIParent, "TOP", 0, -205) end
     f:SetMovable(true)
