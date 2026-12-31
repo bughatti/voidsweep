@@ -1,45 +1,10 @@
 ## Interface: 120105, 16001
-## Title: |cff00c7ffVoidSweep|r
-## Notes: Live rare radar (WoW Forever and Midnight): rares that are up right now, shared between players, plus treasures and world bosses on Midnight. Click a pin for directions.
+## Title: |cff00c7ffVoidSweep|r |cff8c8c9e(moved into VoidLayer)|r
+## Notes: Treasures and camps are part of VoidLayer now. This small file only keeps your old treasure data until VoidLayer has taken it over.
 ## Author: Vede
-## Version: 0.2.69
-## SavedVariables: VoidSweepDB, VoidPresenceDB, VoidNet12DB
+## Version: 1.0.0
+## SavedVariables: VoidSweepDB
 ## SavedVariablesPerCharacter: VoidSweepCharDB
-## IconTexture: Interface\Icons\INV_Misc_Map_01
+## IconTexture: Interface\Icons\INV_Box_02
 
-CharSettings.lua
-VoidMove.lua
-Core.lua
-Data.lua
-Spawns.lua
-Seed.lua
-Scanner.lua
-Poi.lua
-PresenceBox.lua
-WhisperNet.lua
-VoidNet.lua
-VoidSig.lua
-VoidNet12.lua
-VoidSwarm.lua
-VoidSwarmLink.lua
-VoidSync.lua
-Layer.lua
-VoidLayerCore.lua
-LayerHelp.lua
-LayerLink.lua
-CampData.lua
-CampNames.lua
-Camp.lua
-SleepingBag.lua
-CampNet.lua
-WanderData.lua
-Wanderers.lua
-Sightings.lua
-ChestData.lua
-Chests.lua
-Route.lua
-Waypoint.lua
-Pins.lua
-Pins.xml
-Minimap.lua
-MapButton.lua
+Stub.lua

@@ -1,5 +1,9 @@
 # VoidSweep Changelog
 
+## 1.0.0 — 2026-12-30
+
+- **VoidSweep is now part of VoidLayer** (its Treasures & camps part). This version only hands your treasure spots, campfires and settings over to VoidLayer; updating installs VoidLayer for you.
+
 ## 0.2.69 — 2026-12-28
 
 - **Resize any Void box: hold Ctrl + Alt and roll the mouse wheel over it.** It grows or shrinks around its middle, keeps its size and its spot after a reload, and comes back to the same place when you shrink it again next to the edge of the screen. The plain mouse wheel stays the camera's.
